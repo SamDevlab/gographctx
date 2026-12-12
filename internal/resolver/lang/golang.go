@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"go/token"
 	"os"
 	"path"
 	"path/filepath"
@@ -318,6 +319,18 @@ func (r *GoResolver) InferTypes(ctx context.Context, file *parser.ParsedFile, rc
 			if !ok || imp.IsExternal || imp.TargetPackage == "" {
 				continue
 			}
+			// A qualified factory's declared return type is stronger evidence than
+			// the generic name-based inference. Do not treat a shadowed import
+			// alias as a package call.
+			if _, shadowed := tm.Lookup(lv.ScopeQName, lv.InitReceiver); shadowed {
+				continue
+			}
+			if info, found := r.qualifiedGoFactoryType(ctx, rc, imp, lv); found {
+				if prev, exists := tm.Lookup(lv.ScopeQName, lv.Name); !exists || prev.Line == lv.Line {
+					tm.Set(lv.ScopeQName, lv.Name, info)
+					continue
+				}
+			}
 			if prev, already := tm.Lookup(lv.ScopeQName, lv.Name); already {
 				if prev.Package == "" || prev.Package == file.Package || prev.Package == imp.Alias {
 					prev.Package = imp.TargetPackage
@@ -343,6 +356,51 @@ func (r *GoResolver) InferTypes(ctx context.Context, file *parser.ParsedFile, rc
 	}
 
 	return tm.ToFlatMap(), nil
+}
+
+// qualifiedGoFactoryType resolves a package function's named result using
+// the function's own declaration context, not the caller's import aliases.
+func (r *GoResolver) qualifiedGoFactoryType(ctx context.Context, rc *resolver.ResolutionContext, imp resolver.ResolvedImport, lv parser.ParsedLocalVar) (resolver.TypeInfo, bool) {
+	if rc.View == nil || lv.UnwrapElement {
+		return resolver.TypeInfo{}, false
+	}
+	fn, ok := resolveMethodOrFuncInPkg(rc, imp.TargetPackage, "", lv.InitCallee)
+	if !ok || fn.Receiver != "" || !fn.Exported || fn.ReturnType == "" {
+		return resolver.TypeInfo{}, false
+	}
+	raw := strings.TrimSpace(resolver.PickReturnElement(fn.ReturnType, lv.ResultIndex))
+	raw = strings.TrimSpace(strings.TrimPrefix(raw, "*"))
+	pkg, name := imp.TargetPackage, raw
+	if alias, member, qualified := strings.Cut(raw, "."); qualified {
+		if !token.IsIdentifier(alias) {
+			return resolver.TypeInfo{}, false
+		}
+		decl := rc.LookupFile(fn.File)
+		if decl == nil {
+			return resolver.TypeInfo{}, false
+		}
+		imports, err := r.ResolveImports(ctx, decl, rc)
+		if err != nil {
+			return resolver.TypeInfo{}, false
+		}
+		target, found := indexGoImportsByAlias(imports)[alias]
+		if !found || target.IsExternal || target.TargetPackage == "" {
+			return resolver.TypeInfo{}, false
+		}
+		pkg, name = target.TargetPackage, member
+	}
+	if !token.IsIdentifier(name) {
+		return resolver.TypeInfo{}, false
+	}
+	qname := pkg + "::" + name
+	node, found := lookupGoClassNode(rc, qname)
+	if !found || (node.Kind != graph.KindStruct && node.Kind != graph.KindInterface) {
+		return resolver.TypeInfo{}, false
+	}
+	return resolver.TypeInfo{
+		Name: name, Package: pkg, QName: qname, Origin: resolver.OriginReturnType,
+		Confidence: 0.98, Line: lv.Line,
+	}, true
 }
 
 // ResolveCalls resolves Go function calls, selector/package calls, method calls,
