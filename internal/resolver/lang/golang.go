@@ -254,7 +254,17 @@ func (r *GoResolver) ResolveImports(ctx context.Context, file *parser.ParsedFile
 		if candidatePkg != "" {
 			ri.TargetPackage = candidatePkg
 			if rc.NameIndex != nil {
-				if files := rc.NameIndex.FilesForPackage(candidatePkg); len(files) > 0 {
+				if candidatePkg == "." {
+					if pkg, file := goRootPackage(rc.NameIndex.ByPackage); pkg != "" {
+						ri.TargetPackage = pkg
+						ri.TargetFile = file
+						// A Go import without an explicit alias binds the package
+						// declaration name, not necessarily the module path basename.
+						if imp.Alias == "" {
+							ri.Alias = pkg
+						}
+					}
+				} else if files := rc.NameIndex.FilesForPackage(candidatePkg); len(files) > 0 {
 					ri.TargetFile = files[0]
 				} else if files := rc.NameIndex.FilesForPackage(path.Base(candidatePkg)); len(files) > 0 {
 					for _, f := range files {
