@@ -1,0 +1,55 @@
+name: Lab Go resolver qualification
+
+on:
+  push:
+    branches: [lab/cp084-cobra-qualification]
+
+permissions:
+  contents: read
+
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: staging
+            revision: c423b77382ef3a4928930a9370b5102038025b44
+          - scenario: original
+            revision: 903b357fb432e92f3c2c05e0570824063a5c2157
+          - scenario: candidate
+            revision: cc601b550c3f971fa321c2ef2f2b3d84ad0e1808
+          - scenario: factory
+            revision: 262a48402578b7224e073923db3a26c2617406b8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - name: Record exact source
+        run: git rev-parse HEAD
+      - name: Run fast tests
+        run: go test -short -count=1 ./...
+      - name: Static analysis
+        run: go vet ./...
+      - name: Build CLI
+        run: go build -o "$RUNNER_TEMP/gographctx" ./cmd/gographctx
+      - name: Benchmark pinned Cobra
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v1.10.2 https://github.com/spf13/cobra.git "$RUNNER_TEMP/cobra"
+          git -C "$RUNNER_TEMP/cobra" rev-parse HEAD
+          test "$(git -C "$RUNNER_TEMP/cobra" rev-parse --short=7 HEAD)" = 88b30ab
+          "$RUNNER_TEMP/gographctx" index "$RUNNER_TEMP/cobra" --force --format json
+          "$RUNNER_TEMP/gographctx" stats "$RUNNER_TEMP/cobra" --format json | tee "$RUNNER_TEMP/stats.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cobra-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/stats.json
+          retention-days: 7
