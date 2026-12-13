@@ -895,16 +895,21 @@ func TestJSDirectRequireMember(t *testing.T) {
 	_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
 		"lib/helper.js":   "exports.helper = function helper() {};\nfunction privateHelper() {}\n",
 		"other/helper.js": "exports.helper = function helper() {};\n",
+		"lib/default.js":  "function helper() {}; module.exports = helper;\n",
+		"lib/renamed.js":  "function helper() {}; module.exports = { other: helper };\n",
 		"app.js":          "function run() { require('./lib/helper').helper(); }\n",
 		"private.js":      "function run() { require('./lib/helper').privateHelper(); }\n",
 		"missing.js":      "function run() { require('./missing').helper(); }\n",
 		"dynamic.js":      "function run(path) { require(path).helper(); }\n",
 		"shadow.js":       "function run(require) { require('./lib/helper').helper(); }\n",
+		"variable.js":     "const require = loader; function run() { require('./lib/helper').helper(); }\n",
+		"default.js":      "function run() { require('./lib/default').helper(); }\n",
+		"renamed.js":      "function run() { require('./lib/renamed').helper(); }\n",
 	})
 	assertResolvedTarget(t, results["app.js"], "direct require member", "lib/helper::helper")
-	for _, name := range []string{"private.js", "missing.js", "dynamic.js", "shadow.js"} {
+	for _, name := range []string{"private.js", "missing.js", "dynamic.js", "shadow.js", "variable.js", "default.js", "renamed.js"} {
 		for _, call := range results[name].Resolved {
-			if call.TargetQName == "lib/helper::helper" || call.TargetQName == "lib/helper::privateHelper" || call.TargetQName == "other/helper::helper" {
+			if call.TargetQName == "lib/helper::helper" || call.TargetQName == "lib/helper::privateHelper" || call.TargetQName == "other/helper::helper" || call.TargetQName == "lib/default::helper" || call.TargetQName == "lib/renamed::helper" {
 				t.Errorf("%s incorrectly resolves to %s", name, call.TargetQName)
 			}
 		}
