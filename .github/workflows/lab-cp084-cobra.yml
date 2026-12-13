@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ matrix.revision }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -118,4 +119,41 @@ jobs:
           path: |
             ${{ runner.temp }}/lost-sites.json
             ${{ runner.temp }}/added-sites.json
+          retention-days: 7
+      - name: Qualify combined embedded method and factory fixes
+        if: matrix.scenario == 'candidate'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin cc601b550c3f971fa321c2ef2f2b3d84ad0e1808 262a48402578b7224e073923db3a26c2617406b8
+          git checkout --detach cc601b550c3f971fa321c2ef2f2b3d84ad0e1808
+          git -c user.name=lab -c user.email=lab@example.invalid merge --no-commit --no-ff 262a48402578b7224e073923db3a26c2617406b8
+          git diff --cached --check
+          go test -short -count=1 ./...
+          go vet ./...
+          go build -o "$RUNNER_TEMP/combined-cli" ./cmd/gographctx
+          "$RUNNER_TEMP/combined-cli" index "$RUNNER_TEMP/cobra" --force --format json
+          "$RUNNER_TEMP/combined-cli" stats "$RUNNER_TEMP/cobra" --format json | tee "$RUNNER_TEMP/combined-stats.json"
+          "$RUNNER_TEMP/lab_dump" "$RUNNER_TEMP/cobra/.ggctx" > "$RUNNER_TEMP/combined-sites.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          def sites(name):
+              return {tuple(r[k] for k in ("File","Line","Column","Caller","Target","TargetFile")) for r in json.loads((root / (name+"-sites.json")).read_text())}
+          before, after = sites("staging"), sites("combined")
+          lost, added = sorted(before-after), sorted(after-before)
+          print("COMBINED", len(after), "LOST", len(lost), "ADDED", len(added))
+          for name, rows in (("combined-lost",lost),("combined-added",added)):
+              (root / (name+"-sites.json")).write_text(json.dumps(rows,indent=2))
+              for row in rows: print(name, row)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: matrix.scenario == 'candidate'
+        with:
+          name: cobra-combined-comparison
+          path: |
+            ${{ runner.temp }}/combined-stats.json
+            ${{ runner.temp }}/combined-lost-sites.json
+            ${{ runner.temp }}/combined-added-sites.json
           retention-days: 7
