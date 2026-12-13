@@ -2185,6 +2185,22 @@ func (e *jstsExtractor) recordJSCall(callNode *gotreesitter.Node, callerQName st
 		call.IsMethodCall = true
 		if obj := fnNode.ChildByFieldName("object", e.lang); obj != nil {
 			call.ReceiverName = cleanJSReceiverExpr(CollapseWhitespace(obj.Text(e.src)))
+			// A direct CommonJS member call has no variable binding, but its
+			// literal module path can still use the normal import resolver.
+			if fnNode.Type(e.lang) == "member_expression" && isRequireCall(obj, e.lang, e.src) {
+				args := obj.ChildByFieldName("arguments", e.lang)
+				if args != nil && args.NamedChildCount() == 1 {
+					if modPath := extractRequirePath(obj, e.lang, e.src); isJSRelativePath(modPath) {
+						e.out.Imports = append(e.out.Imports, parser.ParsedImport{
+							Path:       modPath,
+							Alias:      call.ReceiverName,
+							Line:       NodeStartLine(callNode),
+							IsRelative: true,
+							IsWildcard: true,
+						})
+					}
+				}
+			}
 		}
 		if prop := fnNode.ChildByFieldName("property", e.lang); prop != nil {
 			call.CalleeName = strings.TrimSpace(prop.Text(e.src))
