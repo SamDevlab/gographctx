@@ -1234,6 +1234,37 @@ func resolveTSSymbolOrReexport(rc *resolver.ResolutionContext, targetPkg, target
 	visited[vKey] = struct{}{}
 
 	if sym == "default" {
+		if pf := lookupTSFileByPathOrPkg(rc, targetPkg, targetFile); pf != nil {
+			var count int
+			var ident string
+			for _, lv := range pf.LocalVars {
+				if lv.ScopeQName == targetPkg+"::<export>" && lv.Name == "<cjs-default>" {
+					count++
+					if lv.InitAlias != "" {
+						ident = lv.InitAlias
+					}
+				}
+			}
+			if ident != "" {
+				// Flow-insensitive extraction cannot choose between assignments.
+				// Do not fall back to a different export when this target is uncertain.
+				if count != 1 || rc.View == nil {
+					return graph.Node{}, "", false
+				}
+				qname := targetPkg + "::" + ident
+				if fn, ok, _ := FilterUniqueFunctionMatches(rc.View.GetByQName(qname), false, nil); ok {
+					return fn, targetPkg, true
+				}
+				for _, n := range rc.View.GetByQName(qname) {
+					if n.Kind == graph.KindClass {
+						if ctor, ok := resolveTSConstructorOrClass(rc, targetPkg, n.Name, nil, nil, targetPkg); ok {
+							return ctor, targetPkg, true
+						}
+					}
+				}
+				return graph.Node{}, "", false
+			}
+		}
 		if n, ok := resolveTSDefaultExport(rc, targetPkg, targetFile); ok {
 			return n, targetPkg, true
 		}
@@ -1359,29 +1390,6 @@ func resolveTSDefaultExport(rc *resolver.ResolutionContext, targetPkg, targetFil
 	}
 	pf := lookupTSFileByPathOrPkg(rc, targetPkg, targetFile)
 	if pf != nil {
-		// Prefer the explicitly assigned default over other exported functions.
-		// Multiple assignments are ambiguous in a flow-insensitive graph.
-		var explicit []string
-		for _, lv := range pf.LocalVars {
-			if lv.ScopeQName == targetPkg+"::<export>" && lv.Name == "default" && lv.InitAlias != "" {
-				explicit = append(explicit, lv.InitAlias)
-			}
-		}
-		if len(explicit) != 0 {
-			if len(explicit) != 1 {
-				return graph.Node{}, false
-			}
-			qname := targetPkg + "::" + explicit[0]
-			if fn, ok, _ := FilterUniqueFunctionMatches(rc.View.GetByQName(qname), false, nil); ok {
-				return fn, true
-			}
-			for _, n := range rc.View.GetByQName(qname) {
-				if n.Kind == graph.KindClass {
-					return resolveTSConstructorOrClass(rc, targetPkg, n.Name, nil, nil, targetPkg)
-				}
-			}
-			return graph.Node{}, false
-		}
 		for _, cls := range pf.Classes {
 			if cls.Exported {
 				if ctor, ok := resolveTSConstructorOrClass(rc, targetPkg, cls.Name, nil, nil, targetPkg); ok {
