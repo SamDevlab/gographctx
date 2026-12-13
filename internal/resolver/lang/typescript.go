@@ -769,6 +769,32 @@ func (r *TypeScriptResolver) ResolveCalls(
 	return resolved, unresolved, nil
 }
 
+// hasJSRequireBinding conservatively disables direct-require inference if the
+// parsed file declares a variable, parameter, function or import named require.
+func hasJSRequireBinding(file *parser.ParsedFile) bool {
+	for _, fn := range file.Functions {
+		if fn.Name == "require" {
+			return true
+		}
+		for _, param := range fn.Params {
+			if param.Name == "require" {
+				return true
+			}
+		}
+	}
+	for _, lv := range file.LocalVars {
+		if lv.Name == "require" {
+			return true
+		}
+	}
+	for _, imp := range file.Imports {
+		if imp.Alias == "require" || (imp.Alias == "" && len(imp.Names) == 1 && imp.Names[0] == "require") {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *TypeScriptResolver) resolveOneCall(
 	file *parser.ParsedFile,
 	rc *resolver.ResolutionContext,
@@ -910,6 +936,29 @@ func (r *TypeScriptResolver) resolveOneCall(
 
 	// 2. Qualified / method / member JSX call: recv.callee(...) / <UI.Panel />
 	recv := strings.TrimSpace(call.ReceiverName)
+
+	// Direct literal require member calls have an expression-valued import alias.
+	// Never fall back to an unrelated same-name function for an unknown member.
+	if nb, ok := bindings.Namespaces[recv]; ok && strings.HasPrefix(recv, "require(") {
+		if !call.IsDynamic && !nb.IsExternal && !hasJSRequireBinding(file) {
+			if pf := lookupTSFileByPathOrPkg(rc, nb.TargetPackage, nb.TargetFile); pf != nil {
+				for _, fn := range pf.Functions {
+					if fn.Exported && fn.QName == nb.TargetPackage+"::"+call.CalleeName {
+						if target, unique, _ := FilterUniqueFunctionMatches(rc.View.GetByQName(fn.QName), false, nil); unique {
+							return makeTSResolvedCall(callerUID, call, target, resolver.TierQualifiedImport, "direct CommonJS member: "+target.QName, nb.TargetPackage), nil
+						}
+					}
+				}
+			}
+		}
+		return nil, &resolver.UnresolvedCall{
+			CallerUID: callerUID, CallerQName: call.CallerQName, File: file.Path,
+			Line: call.Line, Column: uint16(call.Col), CalleeExpr: recv + "." + call.CalleeName,
+			LookupKey: resolver.BuildLookupKey(recv, modScope, call.CalleeName),
+			Status: graph.CallStatusUnresolved, Tier: resolver.TierUnresolved,
+			Reason: "unresolved direct CommonJS member",
+		}
+	}
 
 	// Tier 1: `this.method()`, `super.method()`, or `self.method()` (where `const self = this`).
 	isSelfAlias := false
