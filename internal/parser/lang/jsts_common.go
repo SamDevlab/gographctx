@@ -1276,7 +1276,14 @@ func (e *jstsExtractor) extractExpressionStatement(stmt *gotreesitter.Node, scop
 					e.extractFunctionValue(right, "default", scopeQName, true, LeadingDocComment(stmt, e.src, e.lang), nil)
 					return
 				case "identifier":
-					e.exportedNames[strings.TrimSpace(right.Text(e.src))] = struct{}{}
+					ident := strings.TrimSpace(right.Text(e.src))
+					e.exportedNames[ident] = struct{}{}
+					e.out.LocalVars = append(e.out.LocalVars, parser.ParsedLocalVar{
+						ScopeQName: JoinQName(scopeQName, "<export>"),
+						Name:       "default",
+						InitAlias:  ident,
+						Line:       NodeStartLine(stmt),
+					})
 					return
 				case "object":
 					for i := 0; i < right.NamedChildCount(); i++ {
