@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 53f9aab9c28edc0fcf588c84a91c32273114f1dc
+          ref: b8420b3659daf32807a98c181e4e488ad84543ef
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -29,11 +29,11 @@ jobs:
           cat "$RUNNER_TEMP/baseline.log"
           test "$status" -ne 0
           grep -F 'missing resolved call' "$RUNNER_TEMP/baseline.log"
-          git checkout --detach 53f9aab9c28edc0fcf588c84a91c32273114f1dc
+          git checkout --detach b8420b3659daf32807a98c181e4e488ad84543ef
       - name: Format check
         run: |
           gofmt -d internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go
-          gofmt -w internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go
+          test -z "$(gofmt -l internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go)"
       - run: go test -count=1 ./internal/resolver/lang -run '^TestJSDirectRequireMember$'
       - run: go test -short -count=1 ./...
       - run: go vet ./...
@@ -42,8 +42,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch 5.1.0 https://github.com/expressjs/express.git "$RUNNER_TEMP/express"
-          git -C "$RUNNER_TEMP/express" rev-parse HEAD
+          git clone --depth 1 --branch v5.1.0 https://github.com/expressjs/express.git "$RUNNER_TEMP/express"
+          test "$(git -C "$RUNNER_TEMP/express" rev-parse HEAD)" = cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
           "$RUNNER_TEMP/gographctx" index "$RUNNER_TEMP/express" --force --format json
           "$RUNNER_TEMP/gographctx" stats "$RUNNER_TEMP/express" --format json > "$RUNNER_TEMP/candidate.json"
           git checkout --detach 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
