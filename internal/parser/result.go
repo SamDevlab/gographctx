@@ -78,6 +78,7 @@ type ParsedFunction struct {
 	Signature     string           `json:"signature,omitempty"`
 	TypeParams    []string         `json:"type_params,omitempty"`
 	Exported      bool             `json:"exported,omitempty"`
+	CJSMember     bool             `json:"cjs_member,omitempty"` // Explicit named CommonJS function assignment.
 	IsMethod      bool             `json:"is_method,omitempty"`
 	IsAsync       bool             `json:"is_async,omitempty"`
 	IsConstructor bool             `json:"is_constructor,omitempty"`
