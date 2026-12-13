@@ -53,3 +53,68 @@ jobs:
           name: cobra-${{ matrix.scenario }}
           path: ${{ runner.temp }}/stats.json
           retention-days: 7
+      - name: Compare exact CALLS sites across revisions
+        if: matrix.scenario == 'candidate'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > lab_dump.go <<'GO'
+          package main
+          import (
+            "encoding/json"
+            "os"
+            "github.com/roshankumar0036singh/gographctx/internal/graph"
+            "github.com/roshankumar0036singh/gographctx/internal/storage"
+          )
+          type row struct {
+            File string
+            Line uint32
+            Column uint16
+            Caller string
+            Target string
+            TargetFile string
+          }
+          func main() {
+            store, g, _, err := storage.LoadStore(os.Args[1], storage.WriteOptions{Compress:true}, storage.WALOptions{}, storage.LoadOptions{AllowTrailingPartialWAL:true})
+            if err != nil { panic(err) }
+            defer store.Close()
+            rows := []row{}
+            for _, e := range g.AllEdges() {
+              if e.Kind != graph.EdgeCalls { continue }
+              src, ok := g.GetNode(e.Source); if !ok { panic("missing caller") }
+              dst, ok := g.GetNode(e.Target); if !ok { panic("missing target") }
+              for _, s := range e.Sites {
+                rows = append(rows, row{src.File,s.Line,s.Column,src.QName,dst.QName,dst.File})
+              }
+            }
+            if err := json.NewEncoder(os.Stdout).Encode(rows); err != nil { panic(err) }
+          }
+          GO
+          go build -o "$RUNNER_TEMP/lab_dump" lab_dump.go
+          rm lab_dump.go
+          "$RUNNER_TEMP/lab_dump" "$RUNNER_TEMP/cobra/.ggctx" > "$RUNNER_TEMP/candidate-sites.json"
+          git checkout --detach c423b77382ef3a4928930a9370b5102038025b44
+          go build -o "$RUNNER_TEMP/staging-cli" ./cmd/gographctx
+          "$RUNNER_TEMP/staging-cli" index "$RUNNER_TEMP/cobra" --force --format json
+          "$RUNNER_TEMP/lab_dump" "$RUNNER_TEMP/cobra/.ggctx" > "$RUNNER_TEMP/staging-sites.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          def sites(name):
+              return {tuple(r[k] for k in ("File","Line","Column","Caller","Target","TargetFile")) for r in json.loads((root / (name+"-sites.json")).read_text())}
+          before, after = sites("staging"), sites("candidate")
+          lost, added = sorted(before-after), sorted(after-before)
+          print("STAGING", len(before), "CANDIDATE", len(after), "LOST",len(lost),"ADDED",len(added))
+          for name, rows in (("lost",lost),("added",added)):
+              (root / (name+"-sites.json")).write_text(json.dumps(rows,indent=2))
+              for row in rows: print(name, row)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: matrix.scenario == 'candidate'
+        with:
+          name: cobra-site-comparison
+          path: |
+            ${{ runner.temp }}/lost-sites.json
+            ${{ runner.temp }}/added-sites.json
+          retention-days: 7
