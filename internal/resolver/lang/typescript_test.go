@@ -904,3 +904,17 @@ func TestJSExplicitCommonJSDefaultFactory(t *testing.T) {
 		}
 	}
 }
+
+func TestJSCommonJSDefaultAssignmentAmbiguity(t *testing.T) {
+	_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
+		"multiple.js": "function first() {}\nfunction second() {}\nmodule.exports = first;\nmodule.exports = second;\n",
+		"replaced.js": "function first() {}\nmodule.exports = first;\nmodule.exports = {};\n",
+		"unknown.js":  "exports.other = function other() {};\nmodule.exports = unknown;\n",
+		"app.js":      "const a = require('./multiple');\nconst b = require('./replaced');\nconst c = require('./unknown');\nfunction run() { a(); b(); c(); }\n",
+	})
+	for _, call := range results["app.js"].Resolved {
+		if strings.HasPrefix(call.TargetQName, "multiple::") || strings.HasPrefix(call.TargetQName, "replaced::") || strings.HasPrefix(call.TargetQName, "unknown::") {
+			t.Errorf("uncertain default incorrectly resolves to %s", call.TargetQName)
+		}
+	}
+}
