@@ -772,6 +772,16 @@ func (r *TypeScriptResolver) ResolveCalls(
 // hasJSRequireBinding conservatively disables direct-require inference if the
 // parsed file declares a variable, parameter, function or import named require.
 func hasJSRequireBinding(file *parser.ParsedFile) bool {
+	for _, v := range file.Variables {
+		if v.Name == "require" {
+			return true
+		}
+	}
+	for _, cls := range file.Classes {
+		if cls.Name == "require" {
+			return true
+		}
+	}
 	for _, fn := range file.Functions {
 		if fn.Name == "require" {
 			return true
@@ -943,7 +953,7 @@ func (r *TypeScriptResolver) resolveOneCall(
 		if rc.View != nil && !call.IsDynamic && !nb.IsExternal && !hasJSRequireBinding(file) {
 			if pf := lookupTSFileByPathOrPkg(rc, nb.TargetPackage, nb.TargetFile); pf != nil {
 				for _, fn := range pf.Functions {
-					if fn.Exported && fn.QName == nb.TargetPackage+"::"+call.CalleeName {
+					if fn.CJSMember && fn.QName == nb.TargetPackage+"::"+call.CalleeName {
 						if target, unique, _ := FilterUniqueFunctionMatches(rc.View.GetByQName(fn.QName), false, nil); unique {
 							return makeTSResolvedCall(callerUID, call, target, resolver.TierQualifiedImport, "direct CommonJS member: "+target.QName, nb.TargetPackage), nil
 						}
