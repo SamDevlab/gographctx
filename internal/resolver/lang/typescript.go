@@ -940,7 +940,7 @@ func (r *TypeScriptResolver) resolveOneCall(
 	// Direct literal require member calls have an expression-valued import alias.
 	// Never fall back to an unrelated same-name function for an unknown member.
 	if nb, ok := bindings.Namespaces[recv]; ok && strings.HasPrefix(recv, "require(") {
-		if !call.IsDynamic && !nb.IsExternal && !hasJSRequireBinding(file) {
+		if rc.View != nil && !call.IsDynamic && !nb.IsExternal && !hasJSRequireBinding(file) {
 			if pf := lookupTSFileByPathOrPkg(rc, nb.TargetPackage, nb.TargetFile); pf != nil {
 				for _, fn := range pf.Functions {
 					if fn.Exported && fn.QName == nb.TargetPackage+"::"+call.CalleeName {
@@ -952,11 +952,16 @@ func (r *TypeScriptResolver) resolveOneCall(
 			}
 		}
 		return nil, &resolver.UnresolvedCall{
-			CallerUID: callerUID, CallerQName: call.CallerQName, File: file.Path,
-			Line: call.Line, Column: uint16(call.Col), CalleeExpr: recv + "." + call.CalleeName,
-			LookupKey: resolver.BuildLookupKey(recv, modScope, call.CalleeName),
-			Status: graph.CallStatusUnresolved, Tier: resolver.TierUnresolved,
-			Reason: "unresolved direct CommonJS member",
+			CallerUID:   callerUID,
+			CallerQName: call.CallerQName,
+			File:        file.Path,
+			Line:        call.Line,
+			Column:      uint16(call.Col),
+			CalleeExpr:  recv + "." + call.CalleeName,
+			LookupKey:   resolver.BuildLookupKey(recv, modScope, call.CalleeName),
+			Status:      graph.CallStatusUnresolved,
+			Tier:        resolver.TierUnresolved,
+			Reason:      "unresolved direct CommonJS member",
 		}
 	}
 
