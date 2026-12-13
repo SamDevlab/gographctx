@@ -25,6 +25,8 @@ type ParsedFile struct {
 	TypeAliases     []ParsedTypeAlias `json:"type_aliases,omitempty"`
 	LocalVars       []ParsedLocalVar  `json:"local_vars,omitempty"`
 	References      []ParsedReference `json:"references,omitempty"`
+	// DirectCommonJSExports lists unambiguous direct named function assignments.
+	DirectCommonJSExports []string `json:"direct_commonjs_exports,omitempty"`
 }
 
 // ParsedReference records a non-call reference site (type annotation, struct/class
@@ -150,6 +152,7 @@ type ParsedCall struct {
 	CalleeName    string `json:"callee_name"`
 	ReceiverName  string `json:"receiver_name,omitempty"`
 	Qualifier     string `json:"qualifier,omitempty"`
+	DirectRequirePath string `json:"direct_require_path,omitempty"`
 	Line          uint32 `json:"line"`
 	Col           uint32 `json:"col,omitempty"`
 	ArgumentCount uint16 `json:"argument_count,omitempty"`
@@ -213,6 +216,7 @@ func (p *ParsedFile) Clone() *ParsedFile {
 	cp := *p
 	cp.ParseErrors = slices.Clone(p.ParseErrors)
 	cp.Calls = slices.Clone(p.Calls)
+	cp.DirectCommonJSExports = slices.Clone(p.DirectCommonJSExports)
 	cp.Variables = slices.Clone(p.Variables)
 	cp.LocalVars = slices.Clone(p.LocalVars)
 	cp.References = slices.Clone(p.References)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -910,6 +911,26 @@ func (r *TypeScriptResolver) resolveOneCall(
 
 	// 2. Qualified / method / member JSX call: recv.callee(...) / <UI.Panel />
 	recv := strings.TrimSpace(call.ReceiverName)
+
+	// The parser marks only direct literal require receivers without potential
+	// shadowing. Require an explicit named function export rather than guessing
+	// from a same-named private function in the target module.
+	if call.DirectRequirePath != "" && !call.IsDynamic && rc.View != nil {
+		meta := getTSRepoMeta(rc.RepoRoot)
+		dir := path.Dir(normalizeTSPath(file.Path))
+		targetFile, targetPkg, external, found := resolveTSImportTargetWithMeta(
+			rc, meta, meta.cfg, dir, call.DirectRequirePath)
+		if found && !external {
+			if pf := lookupTSFileByPathOrPkg(rc, targetPkg, targetFile); pf != nil &&
+				slices.Contains(pf.DirectCommonJSExports, call.CalleeName) {
+				qname := targetPkg + "::" + call.CalleeName
+				if target, unique, _ := FilterUniqueFunctionMatches(rc.View.GetByQName(qname), false, nil); unique {
+					return makeTSResolvedCall(callerUID, call, target, resolver.TierQualifiedImport,
+						"direct CommonJS named export: "+qname, targetPkg), nil
+				}
+			}
+		}
+	}
 
 	// Tier 1: `this.method()`, `super.method()`, or `self.method()` (where `const self = this`).
 	isSelfAlias := false

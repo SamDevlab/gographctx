@@ -67,6 +67,9 @@ func parseJSTS(ctx context.Context, mgr *treesitter.Manager, cfg jstsConfig, pat
 		out:           out,
 		exportedNames: make(map[string]struct{}),
 	}
+	if !cfg.supportsTypes && !out.HasSyntaxErrors && filepath.Ext(path) != ".mjs" {
+		ext.directRequireSafe, out.DirectCommonJSExports = ext.scanDirectCommonJS(root)
+	}
 	ext.walkProgram(root)
 	ext.markDeferredExports()
 
@@ -97,6 +100,78 @@ type jstsExtractor struct {
 	lang          *gotreesitter.Language
 	out           *parser.ParsedFile
 	exportedNames map[string]struct{}
+	directRequireSafe bool
+}
+
+// scanDirectCommonJS deliberately abstains file-wide on uses of require other
+// than calls, and on exports/module uses other than top-level named assignments.
+// This is a conservative syntactic subset, not a flow-sensitive JS scope model.
+func (e *jstsExtractor) scanDirectCommonJS(root *gotreesitter.Node) (bool, []string) {
+	requireSafe, exportsSafe := true, true
+	counts := make(map[string]int)
+	functions := make(map[string]bool)
+	var order []string
+	var walk func(node, parent, grandparent *gotreesitter.Node)
+	walk = func(node, parent, grandparent *gotreesitter.Node) {
+		if node == nil {
+			return
+		}
+		kind := node.Type(e.lang)
+		switch kind {
+		case "import_statement", "export_statement", "with_statement":
+			requireSafe, exportsSafe = false, false
+		case "identifier", "property_identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern":
+			name := node.Text(e.src)
+			if strings.Contains(name, "\\") || name == "eval" {
+				requireSafe, exportsSafe = false, false
+			}
+			if name == "require" {
+				if parent == nil || parent.Type(e.lang) != "call_expression" ||
+					parent.ChildByFieldName("function", e.lang) != node {
+					requireSafe = false
+				}
+			}
+			if name == "exports" || name == "module" {
+				exportsSafe = false
+			}
+		case "assignment_expression":
+			if parent != nil && grandparent == root && parent.Type(e.lang) == "expression_statement" {
+				left := node.ChildByFieldName("left", e.lang)
+				right := node.ChildByFieldName("right", e.lang)
+				if left != nil && right != nil {
+					name, ok := strings.CutPrefix(left.Text(e.src), "module.exports.")
+					if !ok {
+						name, ok = strings.CutPrefix(left.Text(e.src), "exports.")
+					}
+					if ok && isSimpleJSIdent(name) && name != "__proto__" {
+						if counts[name] == 0 {
+							order = append(order, name)
+						}
+						counts[name]++
+						switch right.Type(e.lang) {
+						case "function_expression", "arrow_function", "generator_function":
+							functions[name] = true
+						}
+						walk(right, node, parent)
+						return
+					}
+				}
+			}
+		}
+		for i := 0; i < node.NamedChildCount(); i++ {
+			walk(node.NamedChild(i), node, parent)
+		}
+	}
+	walk(root, nil, nil)
+	var names []string
+	if exportsSafe {
+		for _, name := range order {
+			if counts[name] == 1 && functions[name] {
+				names = append(names, name)
+			}
+		}
+	}
+	return requireSafe, names
 }
 
 func (e *jstsExtractor) walkProgram(root *gotreesitter.Node) {
@@ -2185,6 +2260,18 @@ func (e *jstsExtractor) recordJSCall(callNode *gotreesitter.Node, callerQName st
 		call.IsMethodCall = true
 		if obj := fnNode.ChildByFieldName("object", e.lang); obj != nil {
 			call.ReceiverName = cleanJSReceiverExpr(CollapseWhitespace(obj.Text(e.src)))
+			if e.directRequireSafe && fnNode.Type(e.lang) == "member_expression" &&
+				isRequireCall(obj, e.lang, e.src) {
+				args := obj.ChildByFieldName("arguments", e.lang)
+				if args != nil && args.NamedChildCount() == 1 {
+					spec := extractRequirePath(obj, e.lang, e.src)
+					if !strings.Contains(args.NamedChild(0).Text(e.src), "\\") &&
+						!strings.ContainsAny(spec, "\\\\ \t\r\n") &&
+						(strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../")) {
+						call.DirectRequirePath = spec
+					}
+				}
+			}
 		}
 		if prop := fnNode.ChildByFieldName("property", e.lang); prop != nil {
 			call.CalleeName = strings.TrimSpace(prop.Text(e.src))

@@ -13,4 +13,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - run: gofmt -w internal/parser/result.go internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go
+      - run: git diff --check
       - run: go test -v -count=1 ./internal/resolver/lang -run '^TestJSDirectRequireMember'
+      - run: go test -short -count=1 ./internal/parser/... ./internal/resolver/... ./internal/bench/...

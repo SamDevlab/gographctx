@@ -895,9 +895,11 @@ func TestJSDirectRequireMember(t *testing.T) {
 	_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
 		"lib.js": "exports.helper = function helper() {};\n",
 		"other.js": "exports.helper = function helper() {};\n",
-		"app.js": "function run() { require('./lib').helper(); }\n",
+		"module.js": "module.exports.work = () => {};\n",
+		"app.js": "function run() { require('./lib').helper(); require(\"./module\").work(); }\n",
 	})
 	assertResolvedTarget(t, results["app.js"], "require('./lib').helper", "lib::helper")
+	assertResolvedTarget(t, results["app.js"], "require(\"./module\").work", "module::work")
 	for _, call := range results["app.js"].Resolved {
 		if call.TargetQName == "other::helper" {
 			t.Fatal("resolved to an unrelated module with the same export name")
@@ -910,12 +912,34 @@ func TestJSDirectRequireMemberNotStaticallyProven(t *testing.T) {
 		"lib.js": "exports.helper = function helper() {};\n",
 		"shadow.js": "function run(require) { require('./lib').helper(); }\n",
 		"dynamic.js": "function run(path) { require(path).helper(); }\n",
+		"local.js": "function run() { let require; require('./lib').helper(); }\n",
+		"global.js": "const require = loader; function run() { require('./lib').helper(); }\n",
+		"nested.js": "function outer(require) { function run() { require('./lib').helper(); } }\n",
+		"computed.js": "function run() { require('./lib')['helper'](); }\n",
+		"escaped.js": "function run() { require('./l\\x69b').helper(); }\n",
+		"extra.js": "function run() { require('./lib', other).helper(); }\n",
 	})
-	for _, path := range []string{"shadow.js", "dynamic.js"} {
+	for _, path := range []string{"shadow.js", "dynamic.js", "local.js", "global.js", "nested.js", "computed.js", "escaped.js", "extra.js"} {
 		for _, call := range results[path].Resolved {
 			if call.TargetQName == "lib::helper" {
 				t.Fatalf("%s: incorrectly resolved a non-static require", path)
 			}
+		}
+	}
+}
+
+func TestJSDirectRequireMemberRequiresExplicitExport(t *testing.T) {
+	_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
+		"private.js": "function helper() {}\n",
+		"replaced.js": "exports.helper = function helper() {}; module.exports = {};\n",
+		"duplicate.js": "exports.helper = function helper() {}; exports.helper = 1;\n",
+		"alias.js": "function helper() {} exports.other = helper;\n",
+		"mutated.js": "exports.helper = function helper() {}; Object.assign(exports, other);\n",
+		"app.js": "function run() { require('./private').helper(); require('./replaced').helper(); require('./duplicate').helper(); require('./alias').helper(); require('./mutated').helper(); }\n",
+	})
+	for _, call := range results["app.js"].Resolved {
+		if strings.HasSuffix(call.TargetQName, "::helper") {
+			t.Fatalf("resolved without explicit unambiguous named export: %+v", call)
 		}
 	}
 }
