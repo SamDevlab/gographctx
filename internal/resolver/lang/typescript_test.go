@@ -890,3 +890,23 @@ export function checkAll(): void {
 	assertExternalCall(t, specRes, `items.find`)
 	assertResolvedTarget(t, specRes, "hit?.validate", "src/spec::Item::validate")
 }
+
+func TestJSDirectRequireMember(t *testing.T) {
+	_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
+		"lib/helper.js": "exports.helper = function helper() {};\nfunction privateHelper() {}\n",
+		"other/helper.js": "exports.helper = function helper() {};\n",
+		"app.js": "function run() { require('./lib/helper').helper(); }\n",
+		"private.js": "function run() { require('./lib/helper').privateHelper(); }\n",
+		"missing.js": "function run() { require('./missing').helper(); }\n",
+		"dynamic.js": "function run(path) { require(path).helper(); }\n",
+		"shadow.js": "function run(require) { require('./lib/helper').helper(); }\n",
+	})
+	assertResolvedTarget(t, results["app.js"], "direct require member", "lib/helper::helper")
+	for _, name := range []string{"private.js", "missing.js", "dynamic.js", "shadow.js"} {
+		for _, call := range results[name].Resolved {
+			if call.TargetQName == "lib/helper::helper" || call.TargetQName == "lib/helper::privateHelper" || call.TargetQName == "other/helper::helper" {
+				t.Errorf("%s incorrectly resolves to %s", name, call.TargetQName)
+			}
+		}
+	}
+}
