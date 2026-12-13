@@ -890,3 +890,32 @@ export function checkAll(): void {
 	assertExternalCall(t, specRes, `items.find`)
 	assertResolvedTarget(t, specRes, "hit?.validate", "src/spec::Item::validate")
 }
+
+func TestJSDirectRequireMember(t *testing.T) {
+	_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
+		"lib.js": "exports.helper = function helper() {};\n",
+		"other.js": "exports.helper = function helper() {};\n",
+		"app.js": "function run() { require('./lib').helper(); }\n",
+	})
+	assertResolvedTarget(t, results["app.js"], "require('./lib').helper", "lib::helper")
+	for _, call := range results["app.js"].Resolved {
+		if call.TargetQName == "other::helper" {
+			t.Fatal("resolved to an unrelated module with the same export name")
+		}
+	}
+}
+
+func TestJSDirectRequireMemberNotStaticallyProven(t *testing.T) {
+	_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
+		"lib.js": "exports.helper = function helper() {};\n",
+		"shadow.js": "function run(require) { require('./lib').helper(); }\n",
+		"dynamic.js": "function run(path) { require(path).helper(); }\n",
+	})
+	for _, path := range []string{"shadow.js", "dynamic.js"} {
+		for _, call := range results[path].Resolved {
+			if call.TargetQName == "lib::helper" {
+				t.Fatalf("%s: incorrectly resolved a non-static require", path)
+			}
+		}
+	}
+}
