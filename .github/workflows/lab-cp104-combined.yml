@@ -1,0 +1,45 @@
+name: Lab combined GoGraphCtx staging qualification
+on:
+  push:
+    branches: [lab/cp104-combined-staging]
+permissions:
+  contents: read
+jobs:
+  combined:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 44a41ec9aa95a4493ebb940788d57da08ebb9d80
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - name: Combine exact staging and both pending changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch https://github.com/roshankumar0036singh/gographctx.git 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          git fetch origin 24cdcae04227f516980a11e72e1e51e5312c7520
+          git checkout --detach 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          git -c user.name=lab -c user.email=lab@example.invalid merge --no-edit --no-ff 44a41ec9aa95a4493ebb940788d57da08ebb9d80
+          git -c user.name=lab -c user.email=lab@example.invalid merge --no-edit --no-ff 24cdcae04227f516980a11e72e1e51e5312c7520
+          git log -3 --oneline
+          git diff --check 451aa6ab03952e262f7e241353c9dbacc0d7d8f0...HEAD
+      - run: go test -short -count=1 ./...
+      - run: go vet ./...
+      - run: go build -o "$RUNNER_TEMP/gographctx" ./cmd/gographctx
+      - name: Offline installer regression tests
+        run: sh scripts/install_test.sh
+      - name: Check generated shell scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/gographctx" completion bash > "$RUNNER_TEMP/completion.bash"
+          bash -n "$RUNNER_TEMP/completion.bash"
+          for shell in zsh fish powershell; do
+            "$RUNNER_TEMP/gographctx" completion "$shell" > "$RUNNER_TEMP/completion.$shell"
+            test -s "$RUNNER_TEMP/completion.$shell"
+          done
