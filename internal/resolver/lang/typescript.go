@@ -1357,8 +1357,31 @@ func resolveTSDefaultExport(rc *resolver.ResolutionContext, targetPkg, targetFil
 	if rc == nil || rc.View == nil {
 		return graph.Node{}, false
 	}
-	pf := rc.LookupFile(targetFile)
+	pf := lookupTSFileByPathOrPkg(rc, targetPkg, targetFile)
 	if pf != nil {
+		// Prefer the explicitly assigned default over other exported functions.
+		// Multiple assignments are ambiguous in a flow-insensitive graph.
+		var explicit []string
+		for _, lv := range pf.LocalVars {
+			if lv.ScopeQName == targetPkg+"::<export>" && lv.Name == "default" && lv.InitAlias != "" {
+				explicit = append(explicit, lv.InitAlias)
+			}
+		}
+		if len(explicit) != 0 {
+			if len(explicit) != 1 {
+				return graph.Node{}, false
+			}
+			qname := targetPkg + "::" + explicit[0]
+			if fn, ok, _ := FilterUniqueFunctionMatches(rc.View.GetByQName(qname), false, nil); ok {
+				return fn, true
+			}
+			for _, n := range rc.View.GetByQName(qname) {
+				if n.Kind == graph.KindClass {
+					return resolveTSConstructorOrClass(rc, targetPkg, n.Name, nil, nil, targetPkg)
+				}
+			}
+			return graph.Node{}, false
+		}
 		for _, cls := range pf.Classes {
 			if cls.Exported {
 				if ctor, ok := resolveTSConstructorOrClass(rc, targetPkg, cls.Name, nil, nil, targetPkg); ok {
