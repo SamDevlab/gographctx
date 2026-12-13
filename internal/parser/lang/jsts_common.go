@@ -1329,7 +1329,11 @@ func (e *jstsExtractor) extractExpressionStatement(stmt *gotreesitter.Node, scop
 				}
 				switch right.Type(e.lang) {
 				case "function_expression", "arrow_function", "generator_function":
+					before := len(e.out.Functions)
 					e.extractFunctionValue(right, exportName, scopeQName, true, LeadingDocComment(stmt, e.src, e.lang), nil)
+					if len(e.out.Functions) > before {
+						e.out.Functions[before].CJSMember = true
+					}
 					return
 				case "class", "class_declaration":
 					e.extractClass(right, scopeQName, callerQName, true, LeadingDocComment(stmt, e.src, e.lang), nil)
@@ -2191,6 +2195,8 @@ func (e *jstsExtractor) recordJSCall(callNode *gotreesitter.Node, callerQName st
 				args := obj.ChildByFieldName("arguments", e.lang)
 				if args != nil && args.NamedChildCount() == 1 {
 					if modPath := extractRequirePath(obj, e.lang, e.src); isJSRelativePath(modPath) {
+						// Preserve string-literal whitespace and punctuation exactly.
+						call.ReceiverName = strings.TrimSpace(obj.Text(e.src))
 						e.out.Imports = append(e.out.Imports, parser.ParsedImport{
 							Path:       modPath,
 							Alias:      call.ReceiverName,
