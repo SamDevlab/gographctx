@@ -93,6 +93,7 @@ jobs:
           go build -o "$RUNNER_TEMP/lab_dump" lab_dump.go
           rm lab_dump.go
           "$RUNNER_TEMP/lab_dump" "$RUNNER_TEMP/cobra/.ggctx" > "$RUNNER_TEMP/candidate-sites.json"
+          git fetch --depth=1 origin c423b77382ef3a4928930a9370b5102038025b44
           git checkout --detach c423b77382ef3a4928930a9370b5102038025b44
           go build -o "$RUNNER_TEMP/staging-cli" ./cmd/gographctx
           "$RUNNER_TEMP/staging-cli" index "$RUNNER_TEMP/cobra" --force --format json
