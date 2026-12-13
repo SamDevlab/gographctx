@@ -893,13 +893,13 @@ export function checkAll(): void {
 
 func TestJSDirectRequireMember(t *testing.T) {
 	_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
-		"lib/helper.js": "exports.helper = function helper() {};\nfunction privateHelper() {}\n",
-		"other/helper.js": "exports.helper = function helper() {};\n",
-		"app.js": "function run() { require('./lib/helper').helper(); }\n",
-		"private.js": "function run() { require('./lib/helper').privateHelper(); }\n",
-		"missing.js": "function run() { require('./missing').helper(); }\n",
-		"dynamic.js": "function run(path) { require(path).helper(); }\n",
-		"shadow.js": "function run(require) { require('./lib/helper').helper(); }\n",
+		"lib/helper.js":     "exports.helper = function helper() {};\nfunction privateHelper() {}\n",
+		"other/helper.js":   "exports.helper = function helper() {};\n",
+		"app.js":            "function run() { require('./lib/helper').helper(); }\n",
+		"private.js":        "function run() { require('./lib/helper').privateHelper(); }\n",
+		"missing.js":        "function run() { require('./missing').helper(); }\n",
+		"dynamic.js":        "function run(path) { require(path).helper(); }\n",
+		"shadow.js":         "function run(require) { require('./lib/helper').helper(); }\n",
 	})
 	assertResolvedTarget(t, results["app.js"], "direct require member", "lib/helper::helper")
 	for _, name := range []string{"private.js", "missing.js", "dynamic.js", "shadow.js"} {
