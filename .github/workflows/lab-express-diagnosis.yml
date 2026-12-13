@@ -1,0 +1,62 @@
+name: Express unresolved-call diagnostic
+on:
+  push:
+    branches: [lab/cp109-express-diagnosis]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - name: Index pinned Express
+        run: |
+          git clone --depth 1 --branch v5.1.0 https://github.com/expressjs/express.git "$RUNNER_TEMP/express"
+          test "$(git -C "$RUNNER_TEMP/express" rev-parse HEAD)" = cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+          go run ./cmd/gographctx index "$RUNNER_TEMP/express" --force --format json
+      - name: Profile actual unresolved sites
+        run: |
+          cat > lab_express.go <<'EOF'
+          package main
+          import (
+              "fmt"
+              "os"
+              "path/filepath"
+              "sort"
+              "strings"
+              "github.com/roshankumar0036singh/gographctx/internal/storage"
+              "github.com/roshankumar0036singh/gographctx/internal/graph"
+          )
+          func top(title string, m map[string]int, limit int) {
+              keys := make([]string,0,len(m))
+              for k := range m {keys=append(keys,k)}
+              sort.Slice(keys,func(i,j int)bool {if m[keys[i]]!=m[keys[j]] {return m[keys[i]]>m[keys[j]]}; return keys[i]<keys[j]})
+              fmt.Println(title)
+              for i,k:=range keys {if i>=limit {break}; fmt.Printf("%d %s\n",m[k],k)}
+          }
+          func main(){
+              g,_,err:=storage.ReadSnapshot(filepath.Join(os.Args[1],".ggctx","index.ggctx"))
+              if err!=nil {panic(err)}
+              reasons,expr,production,test,counts:=map[string]int{},map[string]int{},map[string]int{},map[string]int{},map[string]int{}
+              for _,c:=range g.GetCallSites(){
+                  counts[c.Status.String()]++
+                  if c.Status!=graph.CallStatusUnresolved {continue}
+                  reasons[c.Reason]++
+                  expr[c.CalleeExpr]++
+                  if strings.HasPrefix(c.File,"test/") || strings.Contains(c.File,"/test/") {test[c.CalleeExpr]++} else {production[c.CalleeExpr]++}
+              }
+              top("STATUS_COUNTS",counts,10)
+              top("UNRESOLVED_REASONS",reasons,20)
+              top("TOP_UNRESOLVED_ALL",expr,30)
+              top("TOP_UNRESOLVED_NON_TEST",production,30)
+              top("TOP_UNRESOLVED_TEST",test,30)
+          }
+          EOF
+          go run lab_express.go "$RUNNER_TEMP/express"
