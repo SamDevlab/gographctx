@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0c092f30f8b91219bbc895319e8c3b5e21182593
+          ref: eec91c819349eb278aec941c777bd249eeb9cc0a
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -29,9 +29,11 @@ jobs:
           cat "$RUNNER_TEMP/baseline.log"
           test "$status" -ne 0
           grep -F 'missing resolved call' "$RUNNER_TEMP/baseline.log"
-          git checkout --detach 0c092f30f8b91219bbc895319e8c3b5e21182593
+          git checkout --detach eec91c819349eb278aec941c777bd249eeb9cc0a
       - name: Format check
-        run: test -z "$(gofmt -l internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go)"
+        run: |
+          gofmt -d internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go
+          test -z "$(gofmt -l internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go)"
       - run: go test -count=1 ./internal/resolver/lang -run '^TestJSDirectRequireMember$'
       - run: go test -short -count=1 ./...
       - run: go vet ./...
