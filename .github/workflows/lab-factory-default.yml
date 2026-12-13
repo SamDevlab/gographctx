@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 321fd1b94eba2e2bc76a786896f5d46900cb35bd
+          ref: a37394196d3fc71394a595f7b196632082443ca7
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -29,12 +29,29 @@ jobs:
           cat "$RUNNER_TEMP/baseline.log"
           test "$status" -ne 0
           grep -F 'missing resolved call' "$RUNNER_TEMP/baseline.log"
-          git checkout --detach 321fd1b94eba2e2bc76a786896f5d46900cb35bd
+          git checkout --detach a37394196d3fc71394a595f7b196632082443ca7
       - name: Format check
         run: |
           gofmt -d internal/parser/result.go internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go
           test -z "$(gofmt -l internal/parser/result.go internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/typescript_test.go)"
-      - run: go test -count=1 ./internal/resolver/lang -run '^TestJSExplicitCommonJSDefaultFactory$'
+      - run: go test -count=1 ./internal/resolver/lang -run '^(TestJSExplicitCommonJSDefaultFactory|TestJSCommonJSDefaultAssignmentAmbiguity)
+      - run: go test -short -count=1 ./...
+      - run: go vet ./...
+      - run: go build -o "$RUNNER_TEMP/gographctx" ./cmd/gographctx
+      - name: Express pinned benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v5.1.0 https://github.com/expressjs/express.git "$RUNNER_TEMP/express"
+          test "$(git -C "$RUNNER_TEMP/express" rev-parse HEAD)" = cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+          "$RUNNER_TEMP/gographctx" index "$RUNNER_TEMP/express" --force --format json
+          "$RUNNER_TEMP/gographctx" stats "$RUNNER_TEMP/express" --format json > "$RUNNER_TEMP/candidate.json"
+          git checkout --detach 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          go build -o "$RUNNER_TEMP/original" ./cmd/gographctx
+          "$RUNNER_TEMP/original" index "$RUNNER_TEMP/express" --force --format json
+          "$RUNNER_TEMP/original" stats "$RUNNER_TEMP/express" --format json > "$RUNNER_TEMP/original.json"
+          cat "$RUNNER_TEMP/original.json" "$RUNNER_TEMP/candidate.json"
+
       - run: go test -short -count=1 ./...
       - run: go vet ./...
       - run: go build -o "$RUNNER_TEMP/gographctx" ./cmd/gographctx
