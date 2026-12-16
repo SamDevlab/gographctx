@@ -1,0 +1,39 @@
+name: CommonJS object default precision
+on:
+  push:
+    branches: [lab/cjs-object-default-precision]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Reproduce and validate with controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          for p in internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go; do
+            cp "$p" "/tmp/$(basename "$p")"
+            git show 012cd4479ecb2d908ceea5dc307410660d3415b6:"$p" > "$p"
+          done
+          echo BASELINE
+          set +e
+          go test -v -count=1 -run '^TestLabObjectDefaultPrecision$' ./internal/resolver/lang
+          code=$?
+          set -e
+          echo BASELINE_EXIT=$code
+          for p in internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go; do
+            cp "/tmp/$(basename "$p")" "$p"
+          done
+          echo CANDIDATE
+          go test -v -count=1 -run '^TestLabObjectDefaultPrecision$' ./internal/resolver/lang
+          go test -short -count=1 ./...
+          go vet ./...
