@@ -2128,6 +2128,15 @@ func (e *jstsExtractor) populateJSTSRHS(lv *parser.ParsedLocalVar, rhs *gotreesi
 					if prop := fn.ChildByFieldName("property", e.lang); prop != nil {
 						lv.InitCallee = strings.TrimSpace(prop.Text(e.src))
 					}
+					// Preserve syntax, not a resolved type or proof of builtin identity.
+					if lv.InitReceiver == "Object" && lv.InitCallee == "create" &&
+						strings.TrimSpace(fn.Text(e.src)) == "Object.create" {
+						if args := rhs.ChildByFieldName("arguments", e.lang); args != nil && args.NamedChildCount() == 1 {
+							if arg := args.NamedChild(0); arg != nil {
+								lv.InitObjectCreateArg = strings.TrimSpace(arg.Text(e.src))
+							}
+						}
+					}
 				}
 			}
 		}
