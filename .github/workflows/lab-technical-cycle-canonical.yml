@@ -1,0 +1,68 @@
+name: Technical cycle canonical graph qualification
+on:
+  push:
+    branches: [lab/technical-cycle-cp03-05]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - corpus: express
+            repository: expressjs/express
+            tag: v5.1.0
+            sha: cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+          - corpus: axios
+            repository: axios/axios
+            tag: v1.7.9
+            sha: b2cb45d5a533a5465c99559b16987e4d5fc08cbc
+          - corpus: lodash
+            repository: lodash/lodash
+            tag: 4.17.21
+            sha: f299b52f39486275a9e6483b60a410e06520c538
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Capture baseline, repeated baseline and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${{ matrix.tag }}" "https://github.com/${{ matrix.repository }}.git" /tmp/lab-corpus
+          test "$(git -C /tmp/lab-corpus rev-parse HEAD)" = "${{ matrix.sha }}"
+          p=internal/resolver/lang/typescript.go
+          cp "$p" /tmp/candidate.go
+          git show f74a3d0962a628e9e24027e77cefb8b36b971aa5:"$p" > "$p"
+          for label in baseline repeat candidate; do
+            if [ "$label" = candidate ]; then cp /tmp/candidate.go "$p"; fi
+            echo "CORPUS=${{ matrix.corpus }} LABEL=$label"
+            LAB_CORPUS=/tmp/lab-corpus LAB_OUTPUT="$RUNNER_TEMP/evidence/$label" go test -v -count=1 -run '^TestLabCanonicalGraph$' ./internal/bench
+          done
+      - name: Compare complete records
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections, json, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "evidence"
+          for comparison in ("repeat", "candidate"):
+              for filename in ("edges.jsonl", "callsites.jsonl"):
+                  a = collections.Counter((root/"baseline"/filename).read_text().splitlines())
+                  b = collections.Counter((root/comparison/filename).read_text().splitlines())
+                  removed, added = a-b, b-a
+                  print("RECORD_COMPARE", comparison, filename, "baseline", sum(a.values()), "other", sum(b.values()), "removed", sum(removed.values()), "added", sum(added.values()))
+                  (root/f"{comparison}-{filename}.diff.json").write_text(json.dumps({"removed": list(removed.elements()), "added": list(added.elements())}, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: canonical-${{ matrix.corpus }}
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 14
