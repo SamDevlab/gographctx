@@ -754,6 +754,7 @@ func (r *TypeScriptResolver) ResolveCalls(
 	var resolved []resolver.ResolvedCall
 	var unresolved []resolver.UnresolvedCall
 	fileBindingsCache := map[string]*tsBindings{file.Path: bindings}
+	bindings.selfMethods = indexJSObjectMethods(file.Functions)
 
 	for _, call := range file.Calls {
 		callerUID := ResolveCallerUIDForFile(rc, file, call.CallerQName, call.Line)
@@ -933,7 +934,8 @@ func (r *TypeScriptResolver) resolveOneCall(
 				return makeTSResolvedCall(callerUID, call, target, resolver.TierSelf, desc, clsPkg), nil
 			}
 		} else if recv == "this" || isSelfAlias {
-			if target, ok := FindSameFileFuncUID(rc, file, call.CallerQName, call.CalleeName, ""); ok {
+			if target, ok := FindSameFileFuncUID(rc, file, call.CallerQName, call.CalleeName, ""); ok &&
+				bindings.selfMethods.compatible(call.CallerQName, target.QName) {
 				return makeTSResolvedCall(callerUID, call, target, resolver.TierSelf, "this."+call.CalleeName, modScope), nil
 			}
 			// If this module inherits from an external Node prototype (e.g. http.ServerResponse.prototype or EventEmitter),
@@ -1117,9 +1119,44 @@ type tsNamespaceBinding struct {
 	IsExternal    bool
 }
 
+// Assigned methods share the module namespace. A name match alone cannot
+// establish a self call when the two methods belong to different objects.
+type jsObjectMethods map[string]*parser.ParsedFunction
+
+func indexJSObjectMethods(funcs []parser.ParsedFunction) jsObjectMethods {
+	var methods jsObjectMethods
+	for i := range funcs {
+		if funcs[i].JSObject != "" {
+			if methods == nil {
+				methods = make(jsObjectMethods)
+			}
+			methods[funcs[i].QName] = &funcs[i]
+		}
+	}
+	if methods != nil {
+		// A duplicate QName can hide a bare function or a second owner.
+		for i := range funcs {
+			if fn, ok := methods[funcs[i].QName]; ok && fn != &funcs[i] {
+				methods[funcs[i].QName] = nil
+			}
+		}
+	}
+	return methods
+}
+
+func (m jsObjectMethods) compatible(caller, target string) bool {
+	from, assignedCaller := m[caller]
+	to, assignedTarget := m[target]
+	if !assignedCaller && !assignedTarget {
+		return true
+	}
+	return from != nil && to != nil && !from.JSUnboundThis && from.JSObject == to.JSObject
+}
+
 type tsBindings struct {
-	Symbols    map[string][]tsSymbolBinding
-	Namespaces map[string]tsNamespaceBinding
+	Symbols     map[string][]tsSymbolBinding
+	Namespaces  map[string]tsNamespaceBinding
+	selfMethods jsObjectMethods
 }
 
 func buildTSBindings(file *parser.ParsedFile, resolved []resolver.ResolvedImport, rc *resolver.ResolutionContext) *tsBindings {

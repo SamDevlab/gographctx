@@ -1391,15 +1391,20 @@ func (e *jstsExtractor) extractExpressionStatement(stmt *gotreesitter.Node, scop
 				if isSimpleJSIdent(recvName) && isSimpleJSIdent(methName) {
 					switch right.Type(e.lang) {
 					case "function_expression", "arrow_function", "generator_function":
+						unboundThis := right.Type(e.lang) == "arrow_function"
 						// Record earlier chained LHS aliases (e.g. `res.set` in `res.set = res.header = fn`) without re-walking body.
 						for _, ln := range leftNodes[:len(leftNodes)-1] {
 							lTxt := CollapseWhitespace(ln.Text(e.src))
+							if !strings.HasPrefix(lTxt, recvName+".") {
+								unboundThis = true
+							}
 							if d := strings.LastIndexByte(lTxt, '.'); d > 0 && d < len(lTxt)-1 {
 								rN, mN := lTxt[:d], lTxt[d+1:]
 								if isSimpleJSIdent(rN) && isSimpleJSIdent(mN) && mN != methName {
 									e.out.Functions = append(e.out.Functions, parser.ParsedFunction{
 										Name:      mN,
 										QName:     JoinQName(scopeQName, mN),
+										JSObject:  rN,
 										Kind:      graph.KindFunction,
 										StartLine: NodeStartLine(right),
 										EndLine:   NodeEndLine(right),
@@ -1408,7 +1413,10 @@ func (e *jstsExtractor) extractExpressionStatement(stmt *gotreesitter.Node, scop
 								}
 							}
 						}
+						idx := len(e.out.Functions)
 						e.extractFunctionValue(right, methName, scopeQName, false, LeadingDocComment(stmt, e.src, e.lang), nil)
+						e.out.Functions[idx].JSObject = recvName
+						e.out.Functions[idx].JSUnboundThis = unboundThis
 						return
 					}
 				}

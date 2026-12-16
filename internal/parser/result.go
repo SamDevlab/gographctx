@@ -85,6 +85,11 @@ type ParsedFunction struct {
 	Docstring     string           `json:"docstring,omitempty"`
 	Complexity    uint16           `json:"complexity,omitempty"`
 	ReturnExprs   []ParsedLocalVar `json:"return_exprs,omitempty"`
+
+	// JSObject records obj in obj.method = fn without changing the function's
+	// module-level QName. Arrows and mixed-owner chains cannot bind this to obj.
+	JSObject      string `json:"js_object,omitempty"`
+	JSUnboundThis bool   `json:"js_unbound_this,omitempty"`
 }
 
 // EffectiveKind returns Kind when explicitly set, defaulting to KindFunction.
