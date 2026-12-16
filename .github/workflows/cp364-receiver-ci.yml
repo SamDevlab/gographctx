@@ -1,0 +1,53 @@
+name: CP364 receiver qualification
+on:
+  push:
+    branches: [lab/cp364-receiver-ci]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+      - name: Reproduce original errors on unmodified resolver
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/before" 5ea9bb1e728b046bf62952b3f9d6b4bd4c51c8f1
+          cd "$RUNNER_TEMP/before"
+          if go test -count=1 -run '^TestJSAssignedObjectSelfCalls$' -v ./internal/resolver/lang > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          cat "$RUNNER_TEMP/red"
+          for caller in probe aliasProbe unrelated; do grep -q "unexpected edge from objects::$caller to objects::run" "$RUNNER_TEMP/red"; done
+      - name: Check regression and build
+        run: |
+          go test -count=1 -run '^TestJSAssignedObjectSelfCalls$' -v ./internal/resolver/lang
+          go build ./...
+      - name: Validate short suites
+        run: go test -short -count=1 ./...
+      - name: Static checks
+        if: always() && runner.os == 'Linux'
+        run: |
+          go vet ./...
+          gofmt -d internal/parser/lang/jsts_common.go internal/parser/result.go internal/resolver/lang/typescript{,_object_receiver_test}.go
+          test -z "$(gofmt -l internal/parser/lang/jsts_common.go internal/parser/result.go internal/resolver/lang/typescript{,_object_receiver_test}.go)"
+      - name: Race detector for parser and resolver
+        if: always() && runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '1'
+        run: go test -short -race -count=1 ./internal/parser/lang ./internal/resolver/lang
