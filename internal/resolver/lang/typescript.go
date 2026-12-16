@@ -1245,10 +1245,13 @@ func resolveTSSymbolOrReexport(rc *resolver.ResolutionContext, targetPkg, target
 					}
 				}
 			}
+			// Multiple whole-module assignments are ambiguous even when none
+			// of their right-hand sides are identifiers.
+			if count > 1 {
+				return graph.Node{}, "", false
+			}
 			if ident != "" {
-				// Flow-insensitive extraction cannot choose between assignments.
-				// Do not fall back to a different export when this target is uncertain.
-				if count != 1 || rc.View == nil {
+				if rc.View == nil {
 					return graph.Node{}, "", false
 				}
 				qname := targetPkg + "::" + ident
