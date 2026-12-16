@@ -1,0 +1,36 @@
+name: Concise arrow return qualification
+on:
+  push:
+    branches: [lab/technical-cycle-cp11-arrow-returns]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Differential regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          p=internal/parser/lang/jsts_common.go
+          cp "$p" /tmp/candidate.go
+          git show a8d9643f64aeb4ae4c3e746710cf6fe80d76dca5:"$p" > "$p"
+          echo BASELINE
+          set +e
+          go test -v -count=1 -run '^TestLabConciseArrowReturn$' ./internal/resolver/lang
+          baseline=$?
+          set -e
+          echo BASELINE_EXIT=$baseline
+          cp /tmp/candidate.go "$p"
+          echo CANDIDATE
+          go test -v -count=1 -run '^TestLabConciseArrowReturn$' ./internal/resolver/lang
+          go test -short -count=1 ./...
+          go vet ./...
