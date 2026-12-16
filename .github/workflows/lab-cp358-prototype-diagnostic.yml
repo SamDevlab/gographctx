@@ -1,0 +1,97 @@
+name: CP358 Object.create diagnostic
+on:
+  push:
+    branches: [lab/cp358-prototype-diagnostic]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+      - name: Index controlled prototype cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          mkdir "$RUNNER_TEMP/fixture"
+          cat > "$RUNNER_TEMP/fixture/prototypes.js" <<'JS'
+          class Worker {
+            run() { return 1; }
+          }
+          function constructorControl() {
+            const instance = new Worker();
+            return instance.run();
+          }
+          function createdFromPrototype() {
+            const instance = Object.create(Worker.prototype);
+            return instance.run();
+          }
+          function unknownPrototype(input) {
+            const instance = Object.create(input);
+            return instance.run();
+          }
+          function shadowedObject(Object) {
+            const instance = Object.create(Worker.prototype);
+            return instance.run();
+          }
+          function overriddenMethod() {
+            const instance = Object.create(Worker.prototype);
+            instance.run = function replacement() { return 2; };
+            return instance.run();
+          }
+          module.exports = {constructorControl, createdFromPrototype, unknownPrototype, shadowedObject, overriddenMethod};
+          JS
+          go run ./cmd/gographctx index "$RUNNER_TEMP/fixture" --force --format json
+          cat > lab_cp358.go <<'GO'
+          package main
+          import (
+            "encoding/json"
+            "os"
+            "path/filepath"
+            "github.com/roshankumar0036singh/gographctx/internal/graph"
+            "github.com/roshankumar0036singh/gographctx/internal/storage"
+          )
+          type row struct {
+            Caller string
+            Target string
+            Classification string
+            Detail string
+            Line uint32
+          }
+          func main() {
+            g,_,err:=storage.ReadSnapshot(filepath.Join(os.Args[1],".ggctx","index.ggctx"))
+            if err!=nil {panic(err)}
+            out:=[]row{}
+            for _,e:=range g.AllEdges() {
+              if e.Kind!=graph.EdgeCalls && e.Kind!=graph.EdgeLikelyCalls {continue}
+              source,ok:=g.GetNode(e.Source); if !ok {panic("missing source")}
+              target,ok:=g.GetNode(e.Target); if !ok {panic("missing target")}
+              for _,site:=range e.Sites {
+                out=append(out,row{source.QName,target.QName,e.Kind.String(),site.Tier.String(),site.Line})
+              }
+            }
+            for _,s:=range g.GetCallSites() {
+              source,ok:=g.GetNode(s.Caller); if !ok {panic("missing caller")}
+              out=append(out,row{source.QName,s.CalleeExpr,s.Status.String(),s.Reason,s.Line})
+            }
+            if len(out)==0 {panic("empty evidence")}
+            enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ")
+            if err:=enc.Encode(out);err!=nil {panic(err)}
+          }
+          GO
+          go run lab_cp358.go "$RUNNER_TEMP/fixture" | tee "$RUNNER_TEMP/cp358.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cp358-prototype-evidence
+          path: ${{ runner.temp }}/cp358.json
+          retention-days: 7
