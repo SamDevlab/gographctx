@@ -1104,6 +1104,16 @@ func (e *jstsExtractor) extractJSReturnExprs(body *gotreesitter.Node) []parser.P
 	if body == nil {
 		return nil
 	}
+	// An expression-bodied arrow returns its body, without a return statement.
+	if body.Type(e.lang) != "statement_block" {
+		var re parser.ParsedLocalVar
+		re.Line = NodeStartLine(body)
+		e.populateJSTSRHS(&re, body)
+		if re.ExplicitType != "" || re.InitCallee != "" || re.InitAlias != "" {
+			return []parser.ParsedLocalVar{re}
+		}
+		return nil
+	}
 	var out []parser.ParsedLocalVar
 	var walk func(n *gotreesitter.Node)
 	walk = func(n *gotreesitter.Node) {
