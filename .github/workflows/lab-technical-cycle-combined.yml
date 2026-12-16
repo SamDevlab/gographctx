@@ -1,0 +1,98 @@
+name: Technical cycle combined precision qualification
+on:
+  push:
+    branches: [lab/technical-cycle-cp07-10-qualification]
+permissions:
+  contents: read
+jobs:
+  platform:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Format, race, regressions and build
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          paths="internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/lab_cjs_default_guard_test.go internal/resolver/lang/lab_cjs_object_default_test.go internal/bench/lab_canonical_graph_test.go"
+          test -z "$(gofmt -l $paths)"
+          flags=()
+          if [ "$RUNNER_OS" = macOS ]; then flags+=("-ldflags=-linkmode=external"); fi
+          go test -short -race -count=1 "${flags[@]}" ./...
+          go vet ./...
+          go build ./cmd/gographctx
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - corpus: express
+            repository: expressjs/express
+            tag: v5.1.0
+            sha: cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+          - corpus: axios
+            repository: axios/axios
+            tag: v1.7.9
+            sha: b2cb45d5a533a5465c99559b16987e4d5fc08cbc
+          - corpus: lodash
+            repository: lodash/lodash
+            tag: 4.17.21
+            sha: f299b52f39486275a9e6483b60a410e06520c538
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Capture the exact original PR head and combined candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${{ matrix.tag }}" "https://github.com/${{ matrix.repository }}.git" /tmp/lab-corpus
+          test "$(git -C /tmp/lab-corpus rev-parse HEAD)" = "${{ matrix.sha }}"
+          for p in internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go; do
+            cp "$p" "/tmp/$(basename "$p")"
+            git show f74a3d0962a628e9e24027e77cefb8b36b971aa5:"$p" > "$p"
+          done
+          for label in baseline repeat candidate; do
+            if [ "$label" = candidate ]; then
+              for p in internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go; do cp "/tmp/$(basename "$p")" "$p"; done
+            fi
+            echo "CORPUS=${{ matrix.corpus }} LABEL=$label"
+            LAB_CORPUS=/tmp/lab-corpus LAB_OUTPUT="$RUNNER_TEMP/evidence/$label" go test -v -count=1 -run '^TestLabCanonicalGraph$' ./internal/bench
+          done
+      - name: Compare complete records and save differences
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections, json, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "evidence"
+          for comparison in ("repeat", "candidate"):
+              for filename in ("edges.jsonl", "callsites.jsonl"):
+                  a = collections.Counter((root/"baseline"/filename).read_text().splitlines())
+                  b = collections.Counter((root/comparison/filename).read_text().splitlines())
+                  removed, added = a-b, b-a
+                  print("COMBINED_COMPARE", comparison, filename, "baseline", sum(a.values()), "other", sum(b.values()), "removed", sum(removed.values()), "added", sum(added.values()))
+                  (root/f"{comparison}-{filename}.diff.json").write_text(json.dumps({"removed": list(removed.elements()), "added": list(added.elements())}, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-${{ matrix.corpus }}
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 14
