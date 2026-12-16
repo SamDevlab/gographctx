@@ -1,0 +1,136 @@
+name: CP364 paired snapshots
+on:
+  push:
+    branches: [lab/cp364-receiver-pair]
+permissions:
+  contents: read
+jobs:
+  snapshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CGO_ENABLED: '0'
+      BASE: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+      TARGET: c5b47a4b358b5fd0b80b828011321883388a9569
+      CONTROLS: 473162aeb352d30561174dd7e38465e6e98edf73
+      EXPRESS: cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.CONTROLS }}
+          path: controls
+          sparse-checkout: docs/research
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: go.sum
+      - name: Build pinned revisions and load fixed corpora
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET"
+          test "$(git -C controls rev-parse HEAD)" = "$CONTROLS"
+          mkdir "$RUNNER_TEMP"/{fixture,ledger,evidence}
+          cp controls/docs/research/cp363-ledger.json "$RUNNER_TEMP/evidence/"
+          python -c 'import json;print(json.load(open("controls/docs/research/cp363-ledger.json"))["source"],end="")' > "$RUNNER_TEMP/ledger/ledger.js"
+          cat > "$RUNNER_TEMP/fixture/prototypes.js" <<'JS'
+          const primary = {};
+          const secondary = {};
+          primary.run = function run() { return 1; };
+          primary.work = function work() { return this.run(); };
+          secondary.probe = function probe() { return this.run(); };
+          function unrelated() { return this.run(); }
+          primary.alias = function alias() {
+            const self = this;
+            return self.run();
+          };
+          secondary.aliasProbe = function aliasProbe() {
+            const self = this;
+            return self.run();
+          };
+          module.exports = {primary, secondary, unrelated};
+          JS
+          git clone --depth 1 --branch v5.1.0 https://github.com/expressjs/express.git "$RUNNER_TEMP/express"
+          test "$(git -C "$RUNNER_TEMP/express" rev-parse HEAD)" = "$EXPRESS"
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          (cd "$RUNNER_TEMP/base" && go build -o "$RUNNER_TEMP/before" ./cmd/gographctx)
+          go build -o "$RUNNER_TEMP/after" ./cmd/gographctx
+      - name: Record every call site and negative observation
+        run: |
+          set -euo pipefail
+          cat > cp364.go <<'GO'
+          package main
+          import (
+            "encoding/json"
+            "os"
+            "path/filepath"
+            "github.com/roshankumar0036singh/gographctx/internal/storage"
+          )
+          func main(){
+            g,_,err:=storage.ReadSnapshot(filepath.Join(os.Args[1],".ggctx","index.ggctx"))
+            if err!=nil {panic(err)}
+            out:=json.NewEncoder(os.Stdout)
+            for _,e:=range g.AllEdges(){
+              if !e.Kind.IsCall(){continue}
+              s,ok:=g.GetNode(e.Source);if !ok {panic("caller")}
+              t,ok:=g.GetNode(e.Target);if !ok {panic("target")}
+              for _,v:=range e.Sites{
+                if err:=out.Encode([]any{s.File,s.QName,v.Line,v.Column,e.Kind.String(),t.QName,v.Tier.String(),t.File});err!=nil{panic(err)}
+              }
+            }
+            for _,c:=range g.GetCallSites(){
+              s,ok:=g.GetNode(c.Caller);if !ok{panic("caller")}
+              if err:=out.Encode([]any{s.File,s.QName,c.Line,c.Column,c.Status.String(),c.CalleeExpr,c.Reason,""});err!=nil{panic(err)}
+            }
+          }
+          GO
+          go build -o "$RUNNER_TEMP/read" cp364.go
+          cd "$RUNNER_TEMP"
+          for name in before after; do
+            for tree in fixture ledger express; do
+              cp -a "$tree" "$name-$tree"
+              "./$name" index "$PWD/$name-$tree" --force --format json > "evidence/$name-$tree-index.json"
+              "./$name" stats "$PWD/$name-$tree" --format json > "evidence/$name-$tree-stats.json"
+              ./read "$PWD/$name-$tree" | LC_ALL=C sort > "evidence/$name-$tree.jsonl"
+            done
+          done
+      - name: Score fixed controls and compare Express
+        run: |
+          cd "$RUNNER_TEMP/evidence"
+          python - <<'PY'
+          import collections,json
+          controls={"ledger":json.load(open("cp363-ledger.json"))["expected"],"fixture":[[4,"work","run"],[5,"probe",None,"this.run"],[6,"unrelated",None,"this.run"],[9,"alias","run"],[13,"aliasProbe",None,"self.run"]]}
+          def rows(rev,tree):
+              return [tuple(json.loads(s)) for s in open(f"{rev}-{tree}.jsonl")]
+          good=True
+          for rev in ("before","after"):
+              for tree,labels in controls.items():
+                  data=rows(rev,tree)
+                  module="ledger" if tree=="ledger" else "prototypes"
+                  misses=[]
+                  for line,caller,target,*expr in labels:
+                      actual=[r[4:6] for r in data if r[1]==module+"::"+caller and r[2]==line]
+                      expect=("CALLS",module+"::"+target) if target else ("unresolved",expr[0])
+                      if actual!=[expect]: misses.append((caller,expect,actual))
+                  print("SCORE",rev,tree,len(labels)-len(misses),len(labels),len(data),misses)
+                  if rev=="after" and (misses or len(data)!=len(labels)): good=False
+              stats=json.load(open(rev+"-express-stats.json"))["graph_stats"]
+              print("EXPRESS",rev,{k:stats[k] for k in ("file_count","call_site_count","call_sites_by_status","resolution_coverage","edges_by_kind","edges_by_tier")})
+              if rev=="before": assert stats["file_count"]==142 and stats["edges_by_kind"]["CALLS"]==362 and stats["call_site_count"]==9661
+          old,new=[collections.Counter(rows(rev,"express")) for rev in ("before","after")]
+          print("TOTALS",old.total(),new.total())
+          for title,diff in (("LOST",old-new),("ADDED",new-old)):
+              print("DELTA",title,diff.total())
+              for r in list(diff.elements())[:40]: print(title,r)
+          assert good and old==new
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: receiver-paired-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
