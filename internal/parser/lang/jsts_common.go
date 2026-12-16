@@ -943,7 +943,7 @@ func (e *jstsExtractor) extractClassField(cls *parser.ParsedClass, fieldNode *go
 				Decorators:   mDecs,
 				Docstring:    LeadingDocComment(fieldNode, e.src, e.lang),
 				Complexity:   computeJSComplexity(body, e.lang, e.src),
-				ReturnExprs:  e.extractJSReturnExprs(body),
+				ReturnExprs:  e.extractJSReturnExprs(body, !isAsync),
 			})
 			e.collectJSTSTypeRefs(fnVal.ChildByFieldName("parameters", e.lang), qname)
 			e.collectJSTSTypeRefs(fnVal.ChildByFieldName("return_type", e.lang), qname)
@@ -1031,7 +1031,7 @@ func (e *jstsExtractor) extractClassMethod(cls *parser.ParsedClass, mNode *gotre
 		Decorators:    mDecs,
 		Docstring:     doc,
 		Complexity:    computeJSComplexity(body, e.lang, e.src),
-		ReturnExprs:   e.extractJSReturnExprs(body),
+		ReturnExprs:   e.extractJSReturnExprs(body, !isAsync),
 	})
 
 	e.collectJSTSTypeRefs(mNode.ChildByFieldName("parameters", e.lang), qname)
@@ -1086,7 +1086,7 @@ func (e *jstsExtractor) extractFunctionValue(fnNode *gotreesitter.Node, name, sc
 		Decorators:  append([]string(nil), decs...),
 		Docstring:   doc,
 		Complexity:  computeJSComplexity(body, e.lang, e.src),
-		ReturnExprs: e.extractJSReturnExprs(body),
+		ReturnExprs: e.extractJSReturnExprs(body, !isAsync),
 	})
 
 	e.collectJSTSTypeRefs(fnNode.ChildByFieldName("parameters", e.lang), qname)
@@ -1100,12 +1100,16 @@ func (e *jstsExtractor) extractFunctionValue(fnNode *gotreesitter.Node, name, sc
 	}
 }
 
-func (e *jstsExtractor) extractJSReturnExprs(body *gotreesitter.Node) []parser.ParsedLocalVar {
+func (e *jstsExtractor) extractJSReturnExprs(body *gotreesitter.Node, allowConcise bool) []parser.ParsedLocalVar {
 	if body == nil {
 		return nil
 	}
 	// An expression-bodied arrow returns its body, without a return statement.
 	if body.Type(e.lang) != "statement_block" {
+		// Do not infer a resolved value for a Promise without await context.
+		if !allowConcise {
+			return nil
+		}
 		var re parser.ParsedLocalVar
 		re.Line = NodeStartLine(body)
 		e.populateJSTSRHS(&re, body)
@@ -1778,7 +1782,7 @@ func (e *jstsExtractor) walkJSTSBody(node *gotreesitter.Node, callerQName string
 								k := pair.ChildByFieldName("key", e.lang)
 								v := pair.ChildByFieldName("value", e.lang)
 								if k != nil && v != nil && strings.TrimSpace(k.Text(e.src)) == "get" {
-									if rets := e.extractJSReturnExprs(v.ChildByFieldName("body", e.lang)); len(rets) > 0 && rets[0].InitAlias != "" {
+									if rets := e.extractJSReturnExprs(v.ChildByFieldName("body", e.lang), false); len(rets) > 0 && rets[0].InitAlias != "" {
 										e.out.LocalVars = append(e.out.LocalVars, parser.ParsedLocalVar{
 											ScopeQName: callerQName,
 											Name:       "this." + propName,
