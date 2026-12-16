@@ -1128,13 +1128,17 @@ func (e *jstsExtractor) extractJSReturnExprs(body *gotreesitter.Node, allowConci
 		case "function_declaration", "function_expression", "arrow_function", "generator_function", "class", "class_declaration":
 			return // Do not capture nested function return statements
 		case "return_statement":
-			if n.NamedChildCount() > 0 {
-				var re parser.ParsedLocalVar
-				re.Line = NodeStartLine(n)
-				e.populateJSTSRHS(&re, n.NamedChild(0))
-				if re.ExplicitType != "" || re.InitCallee != "" || re.InitAlias != "" {
-					out = append(out, re)
-				}
+			var re parser.ParsedLocalVar
+			re.Line = NodeStartLine(n)
+			if n.NamedChildCount() == 0 {
+				re.ExplicitType = "undefined"
+			} else if expr := n.NamedChild(0); expr.Type(e.lang) == "null" {
+				re.ExplicitType = "null"
+			} else {
+				e.populateJSTSRHS(&re, expr)
+			}
+			if re.ExplicitType != "" || re.InitCallee != "" || re.InitAlias != "" {
+				out = append(out, re)
 			}
 			return
 		}
