@@ -1,0 +1,36 @@
+name: Synchronous arrow inference qualification
+on:
+  push:
+    branches: [lab/technical-cycle-cp13-arrow-safe]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Verify gated cases and full short regression
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          files="internal/parser/lang/jsts_common.go internal/resolver/lang/lab_arrow_return_test.go internal/resolver/lang/lab_arrow_safety_test.go"
+          gofmt -l $files
+          test -z "$(gofmt -l $files)"
+          go test -v -count=1 -run '^TestLab(ConciseArrowReturn|ArrowSafetyMatrix)$' ./internal/resolver/lang
+          flags=()
+          if [ "$RUNNER_OS" = macOS ]; then flags+=("-ldflags=-linkmode=external"); fi
+          go test -short -race -count=1 "${flags[@]}" ./...
+          go vet ./...
+          go build ./cmd/gographctx
