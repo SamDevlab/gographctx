@@ -1,4 +1,4 @@
-# CommonJS precision qualification — technical cycle, CP01–08
+# CommonJS precision qualification — technical cycle, CP01–10
 
 ## Scope and decision
 
@@ -20,7 +20,7 @@ These changes do not implement flow-sensitive last-assignment inference or gener
 | Complete canonical records, first guard | — | zero differences | [49696110535](https://github.com/SamDevlab/gographctx/actions/runs/49696110535) |
 | Complete canonical records, combined guards | — | zero differences | [49696882763](https://github.com/SamDevlab/gographctx/actions/runs/49696882763), corpus jobs only |
 
-Combined candidate source qualification branch: [lab/technical-cycle-cp07-10-qualification](https://github.com/SamDevlab/gographctx/tree/lab/technical-cycle-cp07-10-qualification). Source/test commit `a8d9643f64aeb4ae4c3e746710cf6fe80d76dca5` fixes formatting after first cross-platform run stopped at gofmt. No logical code changes in the formatting commit. The cross-platform rerun [49697036945](https://github.com/SamDevlab/gographctx/actions/runs/49697036945) must be inspected for its final state; the report does not assert its completion.
+Combined candidate source qualification branch: [lab/technical-cycle-cp07-10-qualification](https://github.com/SamDevlab/gographctx/tree/lab/technical-cycle-cp07-10-qualification). Source/test commit `a8d9643f64aeb4ae4c3e746710cf6fe80d76dca5` fixes formatting after first cross-platform run stopped at gofmt. No logical code changes in the formatting commit. The cross-platform rerun [49697036945](https://github.com/SamDevlab/gographctx/actions/runs/49697036945) completed successfully: all three platform jobs (Linux, macOS, Windows) passed gofmt, the short suite with race detector, go vet, and build; all three corpus jobs passed. The prolonged stress/fuzz suite was not run.
 
 ## Real corpus comparison
 
@@ -49,7 +49,7 @@ For canonical comparisons, follow `.github/workflows/lab-technical-cycle-combine
 
 ## Remaining gates
 
-- Final cross-platform race/build result and review of full diagnostics.
+- Cross-platform short/race, format, vet and build gates passed. Independent human review is still required before changing upstream PRs.
 - Check any real review feedback before altering PR #56; the PR remains unchanged.
 - Full stress/fuzz suite is not qualified by short/race.
 - A factory returning an object literal (as opposed to exporting the literal directly) is still a separate unresolved inference problem.
