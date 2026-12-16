@@ -22,9 +22,9 @@ func TestLabCJSNonidentifierDefaultGuard(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, results := runTSFilesTestHelper(t, t.TempDir(), map[string]string{
 				"factory.js": tc.module,
-				"first.js": "function create() {}; module.exports = create;",
-				"second.js": "function create() {}; module.exports = create;",
-				"app.js": "const load = require('./factory'); function run() { load(); }",
+				"first.js":   "function create() {}; module.exports = create;",
+				"second.js":  "function create() {}; module.exports = create;",
+				"app.js":     "const load = require('./factory'); function run() { load(); }",
 			})
 			var targets []string
 			for _, call := range results["app.js"].Resolved {
