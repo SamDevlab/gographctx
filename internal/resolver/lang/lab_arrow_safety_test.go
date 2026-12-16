@@ -35,6 +35,14 @@ func TestLabArrowSafetyMatrix(t *testing.T) {
 			}
 			match := len(targets) == 0 && tc.want == "" || len(targets) == 1 && targets[0] == tc.want
 			t.Logf("ARROW_SAFETY case=%s expected=%q actual=%q match=%t", tc.name, tc.want, targets, match)
+			// Guard the newly introduced paths. Existing broader inference defects
+			// remain diagnostic only and are not treated as fixed.
+			switch tc.name {
+			case "ts_concise", "ts_block", "ts_assertion", "async_not_awaited", "number_return_branch":
+				if !match {
+					t.Errorf("unexpected target: got %q, want %q", targets, tc.want)
+				}
+			}
 		})
 	}
 }
