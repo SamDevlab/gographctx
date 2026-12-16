@@ -1,0 +1,76 @@
+name: CP353B native shell follow-up
+on:
+  push:
+    branches: [lab/cp353-gographctx-staging]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 52
+            os: ubuntu-latest
+            head: 44a41ec9aa95a4493ebb940788d57da08ebb9d80
+    env:
+      BASE: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+      HEAD_SHA: ${{ matrix.head }}
+      PR: ${{ matrix.pr }}
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: roshankumar0036singh/gographctx
+          ref: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Trial merge pinned commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          git fetch --no-tags https://github.com/SamDevlab/gographctx.git "$HEAD_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          git -c user.name=Qualification -c user.email=qualification@example.invalid merge --no-commit --no-ff "$HEAD_SHA"
+          git diff --cached --check
+      - uses: actions/setup-go@v5
+        if: matrix.pr != 55
+        with:
+          go-version: '1.25'
+      - name: Go short tests and vet
+        if: matrix.pr != 55
+        run: |
+          go test -short -count=1 ./...
+          go vet ./...
+          go build -o "$RUNNER_TEMP/gographctx" ./cmd/gographctx
+      - name: Native shell checks
+        if: matrix.pr == 52
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y zsh fish
+          export PATH="$RUNNER_TEMP:$PATH"
+          gographctx completion bash > "$RUNNER_TEMP/completion.bash"
+          gographctx completion zsh > "$RUNNER_TEMP/completion.zsh"
+          gographctx completion fish > "$RUNNER_TEMP/completion.fish"
+          bash -n "$RUNNER_TEMP/completion.bash"
+          zsh -n "$RUNNER_TEMP/completion.zsh"
+          fish -n "$RUNNER_TEMP/completion.fish"
+          echo 'Zsh registration check (ignore insecure global completion directories in disposable CI only)'
+          zsh -f -c 'autoload -Uz compinit; compinit -i -D; source "$RUNNER_TEMP/completion.zsh"; [[ "${_comps[gographctx]}" == _gographctx ]]'
+          fish -c 'source "$RUNNER_TEMP/completion.fish"; complete -C "gographctx completion "' > "$RUNNER_TEMP/fish-candidates"
+          for shell in bash zsh fish powershell; do
+            grep -Fx "$shell" "$RUNNER_TEMP/fish-candidates"
+          done
+      - name: Offline installer regressions
+        if: matrix.pr == 55
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n scripts/install.sh
+          sh scripts/install_test.sh
+          bash scripts/install_test.sh
