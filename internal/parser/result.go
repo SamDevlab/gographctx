@@ -46,6 +46,8 @@ type ParsedLocalVar struct {
 	ExplicitType     string `json:"explicit_type,omitempty"`
 	InitCallee       string `json:"init_callee,omitempty"`
 	InitReceiver     string `json:"init_receiver,omitempty"`
+	// InitObjectCreateArg is syntactic evidence only; it does not prove that Object is the builtin.
+	InitObjectCreateArg string `json:"init_object_create_arg,omitempty"`
 	InitAlias        string `json:"init_alias,omitempty"`
 	DestructuredProp string `json:"destructured_prop,omitempty"`
 	IsConstructor    bool   `json:"is_constructor,omitempty"`
