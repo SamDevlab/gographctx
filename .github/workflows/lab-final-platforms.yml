@@ -1,0 +1,36 @@
+name: Final combined inference platform qualification
+on:
+  push:
+    branches: [lab/technical-cycle-cp31-33-final-platforms]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Full combined candidate qualification
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$RUNNER_OS" = macOS ]; then flags+=("-ldflags=-linkmode=external"); fi
+          files="internal/parser/lang/jsts_common.go internal/resolver/lang/typescript.go internal/resolver/lang/lab_arrow_return_test.go internal/resolver/lang/lab_arrow_safety_test.go internal/resolver/lang/lab_nullish_return_test.go internal/resolver/lang/lab_cjs_default_guard_test.go internal/resolver/lang/lab_cjs_object_default_test.go"
+          test -z "$(gofmt -l $files)"
+          go test -v -count=1 "${flags[@]}" -run '^TestLab(ConciseArrowReturn|ArrowSafetyMatrix|NullishReturnBranches|CJSNonidentifierDefaultGuard|ObjectDefaultPrecision)$' ./internal/resolver/lang
+          go test -short -race -count=1 "${flags[@]}" ./...
+          go test -v -count=1 "${flags[@]}" -run 'Test(CrossLanguageRecallAndPrecision|RealWorldRecallAbove80AndLowFalsePositives)$' ./internal/bench
+          go vet ./...
+          go build ./cmd/gographctx
