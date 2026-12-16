@@ -1,0 +1,142 @@
+name: CP359 Object.create regression contract
+on:
+  push:
+    branches: [lab/cp359-prototype-regression]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+      - name: Index controlled prototype cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          mkdir "$RUNNER_TEMP/fixture"
+          cat > "$RUNNER_TEMP/fixture/prototypes.js" <<'JS'
+          class Worker {
+            run() { return 1; }
+          }
+          function constructorControl() {
+            const instance = new Worker();
+            return instance.run();
+          }
+          function createdFromPrototype() {
+            const instance = Object.create(Worker.prototype);
+            return instance.run();
+          }
+          function unknownPrototype(input) {
+            const instance = Object.create(input);
+            return instance.run();
+          }
+          function shadowedObject(Object) {
+            const instance = Object.create(Worker.prototype);
+            return instance.run();
+          }
+          function overriddenMethod() {
+            const instance = Object.create(Worker.prototype);
+            instance.run = function replacement() { return 2; };
+            return instance.run();
+          }
+          function ownDescriptor() {
+            const instance = Object.create(Worker.prototype, {run: {value: function() {return 2;}}});
+            return instance.run();
+          }
+          function reboundReceiver(other) {
+            let instance = Object.create(Worker.prototype);
+            instance = other;
+            return instance.run();
+          }
+          function changedPrototype(other) {
+            const instance = Object.create(Worker.prototype);
+            Object.setPrototypeOf(instance, other);
+            return instance.run();
+          }
+          function nullPrototype() {
+            const instance = Object.create(null);
+            return instance.run();
+          }
+          function shadowedClass(Worker) {
+            const instance = Object.create(Worker.prototype);
+            return instance.run();
+          }
+          module.exports = {constructorControl, createdFromPrototype, unknownPrototype, shadowedObject, overriddenMethod, ownDescriptor, reboundReceiver, changedPrototype, nullPrototype, shadowedClass};
+          JS
+          go run ./cmd/gographctx index "$RUNNER_TEMP/fixture" --force --format json
+          cat > lab_cp359.go <<'GO'
+          package main
+          import (
+            "encoding/json"
+            "os"
+            "path/filepath"
+            "github.com/roshankumar0036singh/gographctx/internal/graph"
+            "github.com/roshankumar0036singh/gographctx/internal/storage"
+          )
+          type row struct {
+            Caller string
+            Target string
+            Classification string
+            Detail string
+            Line uint32
+          }
+          func main() {
+            g,_,err:=storage.ReadSnapshot(filepath.Join(os.Args[1],".ggctx","index.ggctx"))
+            if err!=nil {panic(err)}
+            out:=[]row{}
+            for _,e:=range g.AllEdges() {
+              if e.Kind!=graph.EdgeCalls && e.Kind!=graph.EdgeLikelyCalls {continue}
+              source,ok:=g.GetNode(e.Source); if !ok {panic("missing source")}
+              target,ok:=g.GetNode(e.Target); if !ok {panic("missing target")}
+              for _,site:=range e.Sites {
+                out=append(out,row{source.QName,target.QName,e.Kind.String(),site.Tier.String(),site.Line})
+              }
+            }
+            for _,s:=range g.GetCallSites() {
+              source,ok:=g.GetNode(s.Caller); if !ok {panic("missing caller")}
+              out=append(out,row{source.QName,s.CalleeExpr,s.Status.String(),s.Reason,s.Line})
+            }
+            if len(out)==0 {panic("empty evidence")}
+            enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ")
+            if err:=enc.Encode(out);err!=nil {panic(err)}
+          }
+          GO
+          go run lab_cp359.go "$RUNNER_TEMP/fixture" | tee "$RUNNER_TEMP/cp359.json"
+      - name: Assert prototype resolution contract
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cp359.json"
+          rows = json.loads(path.read_text())
+          expected = "prototypes::Worker::run"
+          positive = ("constructorControl", "createdFromPrototype")
+          negative = ("unknownPrototype", "shadowedObject", "overriddenMethod",
+                      "ownDescriptor", "reboundReceiver", "changedPrototype",
+                      "nullPrototype", "shadowedClass")
+          results = {}
+          for caller in (*positive, *negative):
+              calls = [r for r in rows if r["Caller"] == "prototypes::" + caller]
+              method = [r for r in calls if r["Target"] == expected and r["Classification"] == "CALLS"]
+              observed = [r for r in calls if r["Target"].endswith("::run") or r["Target"] == "instance.run"]
+              assert observed, f"Fixture missing method call: {caller}"
+              results[caller] = {"expected_worker_edge": caller in positive, "actual_worker_edges": len(method),
+                                 "pass": len(method) == int(caller in positive)}
+          print("CP359_RESULT", json.dumps(results, sort_keys=True))
+          assert all(r["pass"] for r in results.values()), "Prototype contract not satisfied"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cp359-prototype-evidence
+          path: ${{ runner.temp }}/cp359.json
+          retention-days: 7
