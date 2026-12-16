@@ -34,3 +34,30 @@ jobs:
           go test -v -count=1 -run '^TestLabCJSNonidentifierDefaultGuard$' ./internal/resolver/lang
           go test -short -count=1 ./...
           go vet ./...
+      - name: Measure coverage on pinned Express release
+        shell: bash
+        run: |
+          set -euo pipefail
+          p=internal/resolver/lang/typescript.go
+          cp "$p" /tmp/candidate.go
+          git clone --depth 1 --branch v5.1.0 https://github.com/expressjs/express.git /tmp/express-src
+          test "$(git -C /tmp/express-src rev-parse HEAD)" = cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+          for label in baseline candidate; do
+            if [ "$label" = baseline ]; then
+              git show f74a3d0962a628e9e24027e77cefb8b36b971aa5:"$p" > "$p"
+            else
+              cp /tmp/candidate.go "$p"
+            fi
+            go build -o /tmp/gographctx ./cmd/gographctx
+            echo "EXPRESS_RESULT=$label"
+            /tmp/gographctx index /tmp/express-src --force --format json > "/tmp/express-$label-index.json"
+            /tmp/gographctx stats /tmp/express-src --format json > "/tmp/express-$label-stats.json"
+            cat "/tmp/express-$label-stats.json"
+          done
+          python3 - <<'PY'
+          import json
+          for label in ("baseline", "candidate"):
+              index=json.load(open(f"/tmp/express-{label}-index.json"))
+              stats=json.load(open(f"/tmp/express-{label}-stats.json"))
+              print("SUMMARY", label, json.dumps(stats["graph_stats"], sort_keys=True), "parse_errors",len(index["errors"]))
+          PY
