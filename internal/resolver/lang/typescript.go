@@ -1237,9 +1237,11 @@ func resolveTSSymbolOrReexport(rc *resolver.ResolutionContext, targetPkg, target
 		if pf := lookupTSFileByPathOrPkg(rc, targetPkg, targetFile); pf != nil {
 			var count int
 			var ident string
+			var objectLiteral bool
 			for _, lv := range pf.LocalVars {
 				if lv.ScopeQName == targetPkg+"::<export>" && lv.Name == "<cjs-default>" {
 					count++
+					objectLiteral = objectLiteral || lv.ExplicitType == "Object"
 					if lv.InitAlias != "" {
 						ident = lv.InitAlias
 					}
@@ -1247,7 +1249,7 @@ func resolveTSSymbolOrReexport(rc *resolver.ResolutionContext, targetPkg, target
 			}
 			// Multiple whole-module assignments are ambiguous even when none
 			// of their right-hand sides are identifiers.
-			if count > 1 {
+			if count > 1 || objectLiteral {
 				return graph.Node{}, "", false
 			}
 			if ident != "" {
