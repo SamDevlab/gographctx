@@ -1,0 +1,67 @@
+name: CP357 paired Express baseline
+on:
+  push:
+    branches: [lab/cp356-express-precision-plan]
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+      CANDIDATE: f74a3d0962a628e9e24027e77cefb8b36b971aa5
+      EXPRESS: cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+      - name: Verify source commits and build both binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go env GOOS GOARCH CGO_ENABLED
+          test "$(git rev-parse HEAD)" = "$BASE"
+          go build -trimpath -o "$RUNNER_TEMP/baseline" ./cmd/gographctx
+          git fetch --no-tags https://github.com/SamDevlab/gographctx.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git worktree add --detach "$RUNNER_TEMP/candidate-src" "$CANDIDATE"
+          (cd "$RUNNER_TEMP/candidate-src" && go build -trimpath -o "$RUNNER_TEMP/candidate" ./cmd/gographctx)
+          git clone --depth 1 --branch v5.1.0 https://github.com/expressjs/express.git "$RUNNER_TEMP/express"
+          test "$(git -C "$RUNNER_TEMP/express" rev-parse HEAD)" = "$EXPRESS"
+      - name: Paired fresh indexing and statistics
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/evidence"
+          for name in baseline candidate; do
+            git -C "$RUNNER_TEMP/express" clean -fdx
+            "$RUNNER_TEMP/$name" index "$RUNNER_TEMP/express" --force --format json > "$RUNNER_TEMP/evidence/$name-index.json"
+            "$RUNNER_TEMP/$name" stats "$RUNNER_TEMP/express" --format json > "$RUNNER_TEMP/evidence/$name-stats.json"
+            python -m json.tool "$RUNNER_TEMP/evidence/$name-stats.json"
+          done
+          python - <<'PY'
+          import os, json, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "evidence"
+          rows = {}
+          for name in ("baseline", "candidate"):
+              s = json.loads((root / (name+"-stats.json")).read_text())["graph_stats"]
+              rows[name] = {k:s[k] for k in ("file_count","call_site_count","call_sites_by_status","resolution_coverage","edges_by_kind","edges_by_tier")}
+          assert rows["baseline"]["file_count"] == rows["candidate"]["file_count"] == 142
+          assert rows["baseline"]["call_site_count"] == rows["candidate"]["call_site_count"] == 9661
+          report = {"baseline_commit":os.environ["BASE"],"candidate_commit":os.environ["CANDIDATE"],"express_commit":os.environ["EXPRESS"],"rows":rows,"coverage_delta_pp":100*(rows["candidate"]["resolution_coverage"]-rows["baseline"]["resolution_coverage"]),"historical_counts_reproduced":all(r["edges_by_kind"]["CALLS"]==362 and abs(r["resolution_coverage"]-0.47270408163265304)<1e-12 for r in rows.values())}
+          print("CP357_RESULT",json.dumps(report,sort_keys=True))
+          (root/"paired.json").write_text(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cp357-paired-baseline
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
