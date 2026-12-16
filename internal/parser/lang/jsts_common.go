@@ -1258,11 +1258,16 @@ func (e *jstsExtractor) extractExpressionStatement(stmt *gotreesitter.Node, scop
 				if right.Type(e.lang) == "identifier" {
 					ident = strings.TrimSpace(right.Text(e.src))
 				}
+				var explicitType string
+				if right.Type(e.lang) == "object" {
+					explicitType = "Object"
+				}
 				e.out.LocalVars = append(e.out.LocalVars, parser.ParsedLocalVar{
-					ScopeQName: JoinQName(scopeQName, "<export>"),
-					Name:       "<cjs-default>",
-					InitAlias:  ident,
-					Line:       NodeStartLine(stmt),
+					ScopeQName:   JoinQName(scopeQName, "<export>"),
+					Name:         "<cjs-default>",
+					InitAlias:    ident,
+					ExplicitType: explicitType,
+					Line:         NodeStartLine(stmt),
 				})
 				if reqCall, prop := unwrapRequireCall(right, e.lang, e.src); reqCall != nil {
 					if modPath := extractRequirePath(reqCall, e.lang, e.src); modPath != "" {
