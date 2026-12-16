@@ -1,0 +1,90 @@
+name: Combined return inference qualification
+on:
+  push:
+    branches: [lab/technical-cycle-cp16-19-combined-returns]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Combined regression and accuracy gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          files="internal/parser/lang/jsts_common.go internal/resolver/lang/lab_arrow_return_test.go internal/resolver/lang/lab_arrow_safety_test.go internal/resolver/lang/lab_nullish_return_test.go"
+          gofmt -l $files
+          test -z "$(gofmt -l $files)"
+          go test -v -count=1 -run '^TestLab(ConciseArrowReturn|ArrowSafetyMatrix|NullishReturnBranches|CJSNonidentifierDefaultGuard|ObjectDefaultPrecision)$' ./internal/resolver/lang
+          go test -short -race -count=1 ./...
+          go test -v -count=1 -run 'Test(CrossLanguageRecallAndPrecision|RealWorldRecallAbove80AndLowFalsePositives)$' ./internal/bench
+          go vet ./...
+          go build ./cmd/gographctx
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - corpus: express
+            repository: expressjs/express
+            tag: v5.1.0
+            sha: cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+          - corpus: axios
+            repository: axios/axios
+            tag: v1.7.9
+            sha: b2cb45d5a533a5465c99559b16987e4d5fc08cbc
+          - corpus: lodash
+            repository: lodash/lodash
+            tag: 4.17.21
+            sha: f299b52f39486275a9e6483b60a410e06520c538
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Compare exact phase-one baseline and combined candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${{ matrix.tag }}" "https://github.com/${{ matrix.repository }}.git" /tmp/lab-corpus
+          test "$(git -C /tmp/lab-corpus rev-parse HEAD)" = "${{ matrix.sha }}"
+          p=internal/parser/lang/jsts_common.go
+          cp "$p" /tmp/candidate.go
+          git show a8d9643f64aeb4ae4c3e746710cf6fe80d76dca5:"$p" > "$p"
+          for label in baseline repeat candidate; do
+            if [ "$label" = candidate ]; then cp /tmp/candidate.go "$p"; fi
+            echo "CORPUS=${{ matrix.corpus }} LABEL=$label"
+            LAB_CORPUS=/tmp/lab-corpus LAB_OUTPUT="$RUNNER_TEMP/evidence/$label" go test -v -count=1 -run '^TestLabCanonicalGraph$' ./internal/bench
+          done
+          python3 - <<'PY'
+          import collections,json,os,pathlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"evidence"
+          for comp in ("repeat","candidate"):
+              for filename in ("edges.jsonl","callsites.jsonl"):
+                  a=collections.Counter((root/"baseline"/filename).read_text().splitlines())
+                  b=collections.Counter((root/comp/filename).read_text().splitlines())
+                  removed,added=a-b,b-a
+                  print("RETURN_COMPARE",comp,filename,"baseline",sum(a.values()),"other",sum(b.values()),"removed",sum(removed.values()),"added",sum(added.values()))
+                  diff={"removed":list(removed.elements()),"added":list(added.elements())}
+                  (root/(comp+"-"+filename+".diff.json")).write_text(json.dumps(diff,indent=2))
+                  for key in ("removed","added"):
+                      for line in diff[key][:10]: print("DELTA",key,line)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: returns-${{ matrix.corpus }}
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 14
