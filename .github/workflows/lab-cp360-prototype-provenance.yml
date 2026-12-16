@@ -1,0 +1,67 @@
+name: CP360 prototype syntax provenance
+on:
+  push:
+    branches: [lab/cp360-prototype-provenance]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+      - name: Format experimental sources
+        run: |
+          gofmt -w internal/parser/result.go internal/parser/lang/jsts_common.go internal/parser/lang/object_create_provenance_test.go
+          git diff --check
+      - name: Run focused parser tests and resolver regressions
+        run: |
+          go test -count=1 -run '^TestObjectCreateArgumentProvenance$' ./internal/parser/lang
+          go test -short -count=1 ./internal/parser/... ./internal/resolver/... ./internal/bench/...
+          go vet ./internal/parser/... ./internal/resolver/...
+      - name: Count candidate syntax in pinned Express sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v5.1.0 https://github.com/expressjs/express.git "$RUNNER_TEMP/express"
+          test "$(git -C "$RUNNER_TEMP/express" rev-parse HEAD)" = cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+          cat > lab_cp360.go <<'GO'
+          package main
+          import (
+              "context"
+              "encoding/json"
+              "io/fs"
+              "os"
+              "path/filepath"
+              "strings"
+              "github.com/roshankumar0036singh/gographctx/internal/parser"
+              parserlang "github.com/roshankumar0036singh/gographctx/internal/parser/lang"
+              "github.com/roshankumar0036singh/gographctx/internal/parser/treesitter"
+          )
+          func main() {
+              mgr,err:=treesitter.NewManager(); if err!=nil {panic(err)}; defer mgr.Close()
+              reg:=parser.NewRegistry(); if _,err=parserlang.RegisterJavaScript(reg,mgr);err!=nil {panic(err)}
+              root:=os.Args[1]
+              counts:=map[string]int{"files":0,"syntax_records":0,"prototype_suffix":0,"other":0,"parse_errors":0}
+              err=filepath.WalkDir(root,func(p string,d fs.DirEntry,err error) error {
+                  if err!=nil {return err}; if d.IsDir() && d.Name()==".git" {return filepath.SkipDir}
+                  if d.IsDir() || filepath.Ext(p)!=".js" {return nil}
+                  src,err:=os.ReadFile(p);if err!=nil{return err};rel,err:=filepath.Rel(root,p);if err!=nil{return err}
+                  pf,err:=reg.ParseFile(context.Background(),filepath.ToSlash(rel),src);if err!=nil{return err}
+                  counts["files"]++;if pf.HasErrors(){counts["parse_errors"]++}
+                  for _,v:=range pf.LocalVars {
+                      if v.InitObjectCreateArg==""{continue};counts["syntax_records"]++
+                      if strings.HasSuffix(v.InitObjectCreateArg,".prototype"){counts["prototype_suffix"]++}else{counts["other"]++}
+                  };return nil
+              });if err!=nil{panic(err)}
+              if err:=json.NewEncoder(os.Stdout).Encode(counts);err!=nil{panic(err)}
+          }
+          GO
+          go run lab_cp360.go "$RUNNER_TEMP/express"
