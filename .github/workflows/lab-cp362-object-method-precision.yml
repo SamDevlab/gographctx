@@ -1,0 +1,104 @@
+name: CP362 object receiver precision diagnostic
+on:
+  push:
+    branches: [lab/cp362-object-method-precision]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+      - name: Index controlled prototype cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 451aa6ab03952e262f7e241353c9dbacc0d7d8f0
+          mkdir "$RUNNER_TEMP/fixture"
+          cat > "$RUNNER_TEMP/fixture/prototypes.js" <<'JS'
+          const primary = {};
+          const secondary = {};
+          primary.run = function run() { return 1; };
+          primary.work = function work() { return this.run(); };
+          secondary.probe = function probe() { return this.run(); };
+          function unrelated() { return this.run(); }
+          primary.alias = function alias() {
+            const self = this;
+            return self.run();
+          };
+          secondary.aliasProbe = function aliasProbe() {
+            const self = this;
+            return self.run();
+          };
+          module.exports = {primary, secondary, unrelated};
+          JS
+          go run ./cmd/gographctx index "$RUNNER_TEMP/fixture" --force --format json
+          cat > lab_cp362.go <<'GO'
+          package main
+          import (
+            "encoding/json"
+            "os"
+            "path/filepath"
+            "github.com/roshankumar0036singh/gographctx/internal/graph"
+            "github.com/roshankumar0036singh/gographctx/internal/storage"
+          )
+          type row struct {
+            Caller string
+            Target string
+            Classification string
+            Detail string
+            Line uint32
+          }
+          func main() {
+            g,_,err:=storage.ReadSnapshot(filepath.Join(os.Args[1],".ggctx","index.ggctx"))
+            if err!=nil {panic(err)}
+            out:=[]row{}
+            for _,e:=range g.AllEdges() {
+              if e.Kind!=graph.EdgeCalls && e.Kind!=graph.EdgeLikelyCalls {continue}
+              source,ok:=g.GetNode(e.Source); if !ok {panic("missing source")}
+              target,ok:=g.GetNode(e.Target); if !ok {panic("missing target")}
+              for _,site:=range e.Sites {
+                out=append(out,row{source.QName,target.QName,e.Kind.String(),site.Tier.String(),site.Line})
+              }
+            }
+            for _,s:=range g.GetCallSites() {
+              source,ok:=g.GetNode(s.Caller); if !ok {panic("missing caller")}
+              out=append(out,row{source.QName,s.CalleeExpr,s.Status.String(),s.Reason,s.Line})
+            }
+            if len(out)==0 {panic("empty evidence")}
+            enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ")
+            if err:=enc.Encode(out);err!=nil {panic(err)}
+          }
+          GO
+          go run lab_cp362.go "$RUNNER_TEMP/fixture" | tee "$RUNNER_TEMP/cp362.json"
+      - name: Compare receiver identity controls
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          rows=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"cp362.json").read_text())
+          positive=("work","alias")
+          negative=("probe","aliasProbe","unrelated")
+          result={}
+          for caller in (*positive,*negative):
+              local=[r for r in rows if r["Caller"]=="prototypes::"+caller]
+              edges=[r for r in local if r["Target"]=="prototypes::run" and r["Classification"]=="CALLS"]
+              observed=[r for r in local if r["Target"] in ("prototypes::run","this.run","self.run")]
+              if not observed:
+                  raise AssertionError("missing call observation: "+caller)
+              result[caller]={"expected":int(caller in positive),"actual":len(edges),"observed":observed}
+          print("CP362_RESULT",json.dumps(result,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cp362-prototype-evidence
+          path: ${{ runner.temp }}/cp362.json
+          retention-days: 7
