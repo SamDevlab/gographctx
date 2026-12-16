@@ -1,0 +1,36 @@
+name: CJS default ambiguity qualification
+on:
+  push:
+    branches: [lab/cjs-nonidentifier-default-guard]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Baseline then candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          p=internal/resolver/lang/typescript.go
+          cp "$p" /tmp/candidate.go
+          git show f74a3d0962a628e9e24027e77cefb8b36b971aa5:"$p" > "$p"
+          echo BASELINE
+          set +e
+          go test -v -count=1 -run '^TestLabCJSNonidentifierDefaultGuard$' ./internal/resolver/lang
+          baseline=$?
+          set -e
+          echo BASELINE_EXIT=$baseline
+          cp /tmp/candidate.go "$p"
+          echo CANDIDATE
+          go test -v -count=1 -run '^TestLabCJSNonidentifierDefaultGuard$' ./internal/resolver/lang
+          go test -short -count=1 ./...
+          go vet ./...
