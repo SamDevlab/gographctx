@@ -1,0 +1,110 @@
+name: CP361 Express feasibility and provenance
+on:
+  push:
+    branches: [lab/cp361-express-feasibility]
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3ae9d6a33825564049c4461d8e0965fa43a904d5
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+      - name: Index pinned Express using provenance-only experiment
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v5.1.0 https://github.com/expressjs/express.git "$RUNNER_TEMP/express"
+          test "$(git -C "$RUNNER_TEMP/express" rev-parse HEAD)" = cd7d4397c398a3f3ecadeaf9ef6ac1377bd414c4
+          go run ./cmd/gographctx index "$RUNNER_TEMP/express" --force --format json
+          go run ./cmd/gographctx stats "$RUNNER_TEMP/express" --format json > "$RUNNER_TEMP/stats.json"
+          python - <<'PY'
+          import json, os, pathlib
+          s=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"stats.json").read_text())["graph_stats"]
+          print("CP361_STATS",json.dumps(s,sort_keys=True))
+          assert s["file_count"]==142 and s["call_site_count"]==9661 and s["edges_by_kind"]["CALLS"]==362
+          assert abs(s["resolution_coverage"]-0.47270408163265304)<1e-12
+          PY
+      - name: Inspect exact prototype arguments and unresolved local candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > lab_cp361.go <<'GO'
+          package main
+          import (
+              "context"
+              "encoding/json"
+              "io/fs"
+              "os"
+              "path/filepath"
+              "sort"
+              "strings"
+              "github.com/roshankumar0036singh/gographctx/internal/graph"
+              "github.com/roshankumar0036singh/gographctx/internal/parser"
+              parserlang "github.com/roshankumar0036singh/gographctx/internal/parser/lang"
+              "github.com/roshankumar0036singh/gographctx/internal/parser/treesitter"
+              "github.com/roshankumar0036singh/gographctx/internal/storage"
+          )
+          type prototype struct {File, Scope, Name, Arg string; Line uint32}
+          type site struct {File, Caller, Expr, Reason, Source string; Line uint32}
+          func main() {
+              root:=os.Args[1]
+              mgr,err:=treesitter.NewManager();if err!=nil{panic(err)};defer mgr.Close()
+              reg:=parser.NewRegistry();if _,err=parserlang.RegisterJavaScript(reg,mgr);err!=nil{panic(err)}
+              records:=[]prototype{}
+              sources:=map[string][]string{}
+              err=filepath.WalkDir(root,func(p string,d fs.DirEntry,err error)error{
+                  if err!=nil{return err};if d.IsDir()&&d.Name()==".git"{return filepath.SkipDir}
+                  if d.IsDir()||filepath.Ext(p)!=".js"{return nil}
+                  src,err:=os.ReadFile(p);if err!=nil{return err};rel,err:=filepath.Rel(root,p);if err!=nil{return err};rel=filepath.ToSlash(rel)
+                  sources[rel]=strings.Split(string(src),"\n")
+                  pf,err:=reg.ParseFile(context.Background(),rel,src);if err!=nil{return err}
+                  if pf.HasErrors(){panic("unexpected parse error "+rel)}
+                  for _,v:=range pf.LocalVars{if v.InitObjectCreateArg!=""{records=append(records,prototype{rel,v.ScopeQName,v.Name,v.InitObjectCreateArg,v.Line})}}
+                  return nil
+              });if err!=nil{panic(err)}
+              if len(sources)!=142||len(records)!=8{panic("provenance baseline mismatch")}
+              g,_,err:=storage.ReadSnapshot(filepath.Join(root,".ggctx","index.ggctx"));if err!=nil{panic(err)}
+              selected:=[]site{}
+              groups:=map[string]map[string]int{}
+              total:=0
+              for _,c:=range g.GetCallSites(){
+                  if c.Status!=graph.CallStatusUnresolved{continue};total++
+                  p:=filepath.ToSlash(c.File)
+                  group:="non_test";if strings.HasPrefix(p,"test/")||strings.Contains(p,"/test/"){group="test"}
+                  if groups[group]==nil{groups[group]=map[string]int{}}
+                  groups[group][c.CalleeExpr]++
+                  if group!="non_test" || (c.CalleeExpr!="app.get" && c.CalleeExpr!="app.use" && c.CalleeExpr!="this.get" && c.CalleeExpr!="res.send"){continue}
+                  caller,ok:=g.GetNode(c.Caller);if !ok{panic("missing caller")}
+                  src:="";lines:=sources[p];if c.Line>0&&int(c.Line)<=len(lines){src=strings.TrimSpace(lines[c.Line-1])}
+                  selected=append(selected,site{p,caller.QName,c.CalleeExpr,c.Reason,src,c.Line})
+              }
+              if total!=2067{panic("unresolved count mismatch")}
+              sort.Slice(selected,func(i,j int)bool{if selected[i].File!=selected[j].File{return selected[i].File<selected[j].File};return selected[i].Line<selected[j].Line})
+              report:=map[string]any{"prototype_records":records,"unresolved_groups":groups,"selected_non_test_sites":selected}
+              enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ");if err:=enc.Encode(report);err!=nil{panic(err)}
+          }
+          GO
+          go run lab_cp361.go "$RUNNER_TEMP/express" > "$RUNNER_TEMP/cp361.json"
+          python - <<'PY'
+          import json,os,pathlib,collections
+          d=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"cp361.json").read_text())
+          print("CP361_PROTOTYPES",json.dumps(d["prototype_records"],sort_keys=True))
+          print("CP361_GROUPS",json.dumps({k:dict(collections.Counter(v).most_common(15)) for k,v in d["unresolved_groups"].items()},sort_keys=True))
+          print("CP361_SELECTED_BY_FILE",json.dumps(dict(collections.Counter(x["File"] for x in d["selected_non_test_sites"])),sort_keys=True))
+          print("CP361_THIS_GET",json.dumps([x for x in d["selected_non_test_sites"] if x["Expr"]=="this.get"],sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cp361-express-feasibility
+          path: |
+            ${{ runner.temp }}/cp361.json
+            ${{ runner.temp }}/stats.json
+          retention-days: 7
