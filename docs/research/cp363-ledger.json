@@ -1,0 +1,51 @@
+{
+  "source": "'use strict';\nconst store = {};\nconst preview = {};\nstore.save = store.persist = function persist(value) { return value; };\nstore.commit = function commit() { return this.save(1); };\npreview.commitPreview = function commitPreview() { return this.persist(2); };\nstore.flush = function flush() { const that = this; return that.persist(3); };\npreview.flushPreview = function flushPreview() { const that = this; return that.save(4); };\nfunction detached() { return this.persist(5); }\nstore.deferred = () => this.persist(6);\nstore.render = function render() { return this.format(7); };\nfunction format(x) { return x; }\nstore.dispatch = function dispatch() { return format(8); };\nmodule.exports = {store, preview, detached};\n",
+  "expected": [
+    [
+      5,
+      "commit",
+      "save"
+    ],
+    [
+      6,
+      "commitPreview",
+      null,
+      "this.persist"
+    ],
+    [
+      7,
+      "flush",
+      "persist"
+    ],
+    [
+      8,
+      "flushPreview",
+      null,
+      "that.save"
+    ],
+    [
+      9,
+      "detached",
+      null,
+      "this.persist"
+    ],
+    [
+      10,
+      "deferred",
+      null,
+      "this.persist"
+    ],
+    [
+      11,
+      "render",
+      null,
+      "this.format"
+    ],
+    [
+      13,
+      "dispatch",
+      "format"
+    ]
+  ],
+  "protocol": "Synthetic CommonJS, one call per indicated line in ledger.js. Non-null targets require exactly one CALLS to ledger::<name>. Null requires exactly one unresolved observation for the stated expression. No dropped calls or extra edges. Same code and labels on both builds."
+}
